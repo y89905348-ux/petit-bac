@@ -158,7 +158,9 @@ export const App: React.FC = () => {
           setReviewDuelId(null);
           setTab('play');
           vibrate(100);
-          runRoulette(msg.letter, msg.number);
+          if (msg.mode !== 'country' && msg.letter) {
+            runRoulette(msg.letter, msg.number);
+          }
           await refreshState();
         } else if (msg.type === 'DUEL_STOP' && msg.participantIds?.includes(myId)) {
           SFX.stop();
@@ -297,7 +299,7 @@ export const App: React.FC = () => {
     );
   }
 
-  const isPlaying = tab === 'play' && state.activeDuel?.status === 'playing';
+  const isPlaying = tab === 'play' && (state.activeDuel?.status === 'playing' || state.activeDuel?.status === 'picking');
 
   return (
     <div className="mx-auto min-h-dvh max-w-lg bg-surface-950 pb-24 text-zinc-100">

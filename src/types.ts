@@ -62,10 +62,28 @@ export interface DuelEvalPlayer {
   details: Record<string, WordEval>;
 }
 
+export interface CountryDuelInfo {
+  maxErrors: number;
+  myCountry: string | null;
+  opponentPicked: boolean;
+  opponentId: string | null;
+  opponentName: string;
+  turnPlayerId: string | null;
+  isMyTurn: boolean;
+  maskedOpponentCountry: Array<string | null>;
+  myGuessed: string[];
+  myHits: string[];
+  myMisses: string[];
+  myErrors: number;
+  oppErrors: number;
+  oppProgress: { found: number; total: number };
+}
+
 export interface DuelSummary {
   id: string;
   number: number;
-  status: 'pending' | 'playing' | 'stopping' | 'review' | 'declined';
+  mode?: 'bac' | 'country';
+  status: 'pending' | 'picking' | 'playing' | 'stopping' | 'review' | 'declined';
   letter: string | null;
   aiChecked?: boolean;
   challengerId: string;
@@ -79,6 +97,9 @@ export interface DuelSummary {
   stoppedById: string | null;
   stoppedByName: string | null;
   stoppedReason: 'player' | 'timeout' | null;
+  countryEndReason?: 'solved' | 'max_errors' | null;
+  revealedCountries?: Record<string, string> | null;
+  countryDuel?: CountryDuelInfo;
   ranking: Array<DuelParticipant & { score: number }>;
   winner: (DuelParticipant & { score: number }) | null;
   evaluation: Record<string, DuelEvalPlayer> | null;
@@ -91,6 +112,7 @@ export interface RoomState {
   roomCode: string;
   aiEnabled: boolean;
   powerupCatalog?: PowerupItem[];
+  countries?: string[];
   countdown: { daysLeft: number };
   avatars: string[];
   allCategories: Category[];

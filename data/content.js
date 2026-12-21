@@ -49,10 +49,29 @@ const BOT_PROFILES = [
   { name: 'Karim (Bot)', avatar: '⚡' }
 ];
 
+const COUNTRIES = [
+  'Afghanistan', 'Albanie', 'Algérie', 'Allemagne', 'Andorre', 'Angola', 'Argentine', 'Arménie',
+  'Australie', 'Autriche', 'Belgique', 'Bénin', 'Bolivie', 'Brésil', 'Bulgarie', 'Burundi',
+  'Cambodge', 'Cameroun', 'Canada', 'Chili', 'Chine', 'Chypre', 'Colombie', 'Comores', 'Congo',
+  'Corée', 'Croatie', 'Cuba', 'Danemark', 'Djibouti', 'Égypte', 'Équateur', 'Espagne', 'Estonie',
+  'Éthiopie', 'Finlande', 'France', 'Gabon', 'Gambie', 'Géorgie', 'Ghana', 'Grèce', 'Guatemala',
+  'Guinée', 'Haïti', 'Honduras', 'Hongrie', 'Inde', 'Indonésie', 'Irak', 'Iran', 'Irlande',
+  'Islande', 'Israël', 'Italie', 'Jamaïque', 'Japon', 'Jordanie', 'Kazakhstan', 'Kenya', 'Koweït',
+  'Laos', 'Lettonie', 'Liban', 'Liberia', 'Libye', 'Lituanie', 'Luxembourg', 'Madagascar',
+  'Malaisie', 'Malawi', 'Maldives', 'Mali', 'Malte', 'Maroc', 'Maurice', 'Mauritanie', 'Mexique',
+  'Moldavie', 'Monaco', 'Mongolie', 'Monténégro', 'Mozambique', 'Namibie', 'Népal', 'Nicaragua',
+  'Niger', 'Nigeria', 'Norvège', 'Oman', 'Ouganda', 'Ouzbékistan', 'Pakistan', 'Panama', 'Paraguay',
+  'Pérou', 'Philippines', 'Pologne', 'Portugal', 'Qatar', 'Roumanie', 'Russie', 'Rwanda', 'Sénégal',
+  'Serbie', 'Singapour', 'Slovaquie', 'Slovénie', 'Somalie', 'Soudan', 'Suède', 'Suisse', 'Syrie',
+  'Tanzanie', 'Tchad', 'Thaïlande', 'Togo', 'Tunisie', 'Turquie', 'Ukraine', 'Uruguay', 'Venezuela',
+  'Vietnam', 'Yémen', 'Zambie', 'Zimbabwe'
+];
+
 module.exports = {
   AVATARS,
   LETTERS,
   CATEGORIES,
   BOT_WORDS,
-  BOT_PROFILES
+  BOT_PROFILES,
+  COUNTRIES
 };

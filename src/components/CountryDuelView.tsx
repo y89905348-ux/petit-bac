@@ -1,0 +1,388 @@
+import React, { useMemo, useState } from 'react';
+import { motion } from 'framer-motion';
+import {
+  Globe,
+  Search,
+  Shuffle,
+  Check,
+  Wand2,
+  Trophy,
+  RotateCcw,
+  ShieldAlert
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { Avatar } from './Avatar';
+import { apiPost } from '../lib/api';
+import { SFX } from '../lib/sound';
+import type { DuelSummary, RoomState, SessionData } from '../types';
+
+const AZERTY = [
+  ['A', 'Z', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P'],
+  ['Q', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 'M'],
+  ['W', 'X', 'C', 'V', 'B', 'N']
+];
+
+interface CountryDuelViewProps {
+  duel: DuelSummary;
+  state: RoomState;
+  session: SessionData;
+  onStateChange: (next: RoomState) => void;
+  onClearReview: () => void;
+}
+
+export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
+  duel,
+  state,
+  session,
+  onStateChange,
+  onClearReview
+}) => {
+  const [query, setQuery] = useState('');
+  const [busy, setBusy] = useState(false);
+  const me = state.me!;
+  const countries = state.countries || [];
+
+  const filteredCountries = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return countries;
+    return countries.filter((c) => c.toLowerCase().includes(q));
+  }, [countries, query]);
+
+  // --- PHASE 1: PICK SECRET COUNTRY ---
+  if (duel.status === 'picking') {
+    const info = duel.countryDuel!;
+
+    const pickCountry = async (country: string) => {
+      setBusy(true);
+      try {
+        const data = await apiPost('/api/duel/country/pick', session, { duelId: duel.id, country });
+        SFX.land();
+        onStateChange(data.state);
+        toast.success(`Pays secret verrouillé : ${country}`);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Erreur');
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    const pickRandom = () => {
+      if (!countries.length) return;
+      pickCountry(countries[Math.floor(Math.random() * countries.length)]);
+    };
+
+    return (
+      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
+        <div className="rounded-2xl border border-indigo-500/30 bg-gradient-to-b from-indigo-500/15 to-surface-900 p-5 text-center">
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300">
+            <Globe className="h-6 w-6" />
+          </div>
+          <h2 className="mt-3 text-lg font-bold text-white">Duel Pays #{duel.number}</h2>
+          <p className="mt-1 text-xs text-zinc-400">
+            Choisis secrètement un pays que <strong className="text-zinc-200">{info.opponentName}</strong> devra reconstruire en 7 erreurs max.
+          </p>
+        </div>
+
+        {info.myCountry ? (
+          <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-5 text-center">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-3 py-1 text-xs font-semibold text-emerald-300">
+              <Check className="h-3.5 w-3.5" /> Ton pays secret : {info.myCountry}
+            </div>
+            <p className="mt-3 text-xs text-zinc-400">
+              En attente que <strong className="text-zinc-200">{info.opponentName}</strong> choisisse son pays...
+            </p>
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-zinc-800 bg-surface-900 p-4">
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Rechercher un pays (ex: Portugal, Sénégal...)"
+                  className="w-full rounded-xl border border-zinc-800 bg-surface-950 py-2.5 pl-9 pr-3 text-sm text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={pickRandom}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-800 bg-surface-950 px-3 text-xs font-semibold text-zinc-200 hover:border-indigo-500"
+                title="Pays aléatoire"
+              >
+                <Shuffle className="h-4 w-4 text-indigo-400" />
+              </button>
+            </div>
+
+            <div className="mt-3 grid max-h-72 grid-cols-2 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-3">
+              {filteredCountries.map((country) => (
+                <button
+                  key={country}
+                  type="button"
+                  disabled={busy}
+                  onClick={() => pickCountry(country)}
+                  className="rounded-xl border border-zinc-800/80 bg-surface-950 px-3 py-2 text-left text-xs font-medium text-zinc-200 transition hover:border-indigo-500 hover:bg-indigo-500/10 hover:text-white"
+                >
+                  {country}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </motion.div>
+    );
+  }
+
+  // --- PHASE 2: TURN-BY-TURN LETTER GUESSING (7 ERRORS MAX) ---
+  if (duel.status === 'playing' && duel.countryDuel) {
+    const info = duel.countryDuel;
+    const maxErr = info.maxErrors || 7;
+    const inv = me.inventory || { autofill: 0, double: 0, extra_time: 0 };
+
+    const guessLetter = async (letter: string) => {
+      if (!info.isMyTurn || busy || info.myGuessed.includes(letter)) return;
+      setBusy(true);
+      try {
+        const data = await apiPost<{ hit: boolean; state: RoomState }>(
+          '/api/duel/country/guess',
+          session,
+          { duelId: duel.id, letter }
+        );
+        if (data.hit) {
+          SFX.land();
+          toast.success(`Lettre ${letter} présente !`);
+        } else {
+          SFX.stop();
+          toast.error(`Pas de ${letter}`);
+        }
+        onStateChange(data.state);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Erreur');
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    const useHint = async () => {
+      setBusy(true);
+      try {
+        const data = await apiPost<{ word?: string; state: RoomState }>(
+          '/api/duel/powerup',
+          session,
+          { duelId: duel.id, type: 'autofill' }
+        );
+        SFX.land();
+        if (data.word) toast.success(`Indice : lettre ${data.word} révélée !`);
+        onStateChange(data.state);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Erreur');
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    return (
+      <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
+        {/* Turn & Match Header */}
+        <div className="rounded-2xl border border-zinc-800 bg-surface-900 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Globe className="h-4 w-4 text-indigo-400" />
+              <span className="text-sm font-semibold text-white">Duel Pays #{duel.number}</span>
+            </div>
+            <span
+              className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                info.isMyTurn
+                  ? 'bg-indigo-500 text-white shadow-md shadow-indigo-500/30'
+                  : 'bg-zinc-800 text-zinc-400'
+              }`}
+            >
+              {info.isMyTurn ? "C'est ton tour" : `Tour de ${info.opponentName}`}
+            </span>
+          </div>
+
+          {/* 7-Error Gauge */}
+          <div className="mt-4">
+            <div className="mb-1.5 flex items-center justify-between text-xs">
+              <span className="inline-flex items-center gap-1 font-medium text-zinc-400">
+                <ShieldAlert className="h-3.5 w-3.5 text-rose-400" />
+                Tes erreurs
+              </span>
+              <span className="font-bold tabular-nums text-zinc-200">
+                {info.myErrors} / {maxErr}
+              </span>
+            </div>
+            <div className="grid grid-cols-7 gap-1.5">
+              {Array.from({ length: maxErr }, (_, i) => (
+                <div
+                  key={i}
+                  className={`h-2 rounded-full transition-colors ${
+                    i < info.myErrors ? 'bg-rose-500' : 'bg-zinc-800'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+
+          {/* Masked Opponent Country Tiles */}
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-1.5 py-2">
+            {info.maskedOpponentCountry.map((ch, idx) => (
+              <motion.div
+                key={idx}
+                initial={ch ? { scale: 0.7 } : false}
+                animate={{ scale: 1 }}
+                className={`flex h-11 w-9 items-center justify-center rounded-xl border text-lg font-black uppercase ${
+                  ch
+                    ? 'border-indigo-500/60 bg-indigo-500/15 text-white'
+                    : 'border-zinc-800 bg-surface-950 text-zinc-700'
+                }`}
+              >
+                {ch || ''}
+              </motion.div>
+            ))}
+          </div>
+          <p className="text-center text-[11px] text-zinc-500">
+            Pays secret de <strong className="text-zinc-300">{info.opponentName}</strong> ({info.maskedOpponentCountry.length} lettres)
+          </p>
+        </div>
+
+        {/* Opponent Live Status + Indice Power-up */}
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-zinc-800/80 bg-surface-900 px-3.5 py-2.5 text-xs">
+          <div className="text-zinc-400">
+            Ton pays (<strong className="text-zinc-200">{info.myCountry}</strong>) · Adversaire :{' '}
+            <strong className="text-zinc-200">
+              {info.oppProgress.found}/{info.oppProgress.total}
+            </strong>{' '}
+            ({info.oppErrors}/{maxErr} err.)
+          </div>
+          <button
+            type="button"
+            disabled={inv.autofill <= 0 || busy}
+            onClick={useHint}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-300 transition hover:bg-indigo-500/25 disabled:opacity-35"
+          >
+            <Wand2 className="h-3.5 w-3.5" />
+            Indice ({inv.autofill})
+          </button>
+        </div>
+
+        {/* AZERTY Keyboard */}
+        <div className="rounded-2xl border border-zinc-800/90 bg-surface-900 p-3">
+          <div className="space-y-1.5">
+            {AZERTY.map((row, rIdx) => (
+              <div key={rIdx} className="flex justify-center gap-1">
+                {row.map((letter) => {
+                  const isHit = info.myHits.includes(letter);
+                  const isMiss = info.myMisses.includes(letter);
+                  const used = isHit || isMiss;
+                  return (
+                    <button
+                      key={letter}
+                      type="button"
+                      disabled={!info.isMyTurn || used || busy}
+                      onClick={() => guessLetter(letter)}
+                      className={`flex h-11 flex-1 max-w-[36px] items-center justify-center rounded-lg text-sm font-bold transition active:scale-95 ${
+                        isHit
+                          ? 'bg-emerald-500/25 text-emerald-300 ring-1 ring-emerald-500/50'
+                          : isMiss
+                            ? 'bg-rose-500/15 text-rose-400/60 line-through'
+                            : info.isMyTurn
+                              ? 'bg-surface-950 text-zinc-100 ring-1 ring-zinc-800 hover:bg-indigo-500 hover:text-white'
+                              : 'bg-surface-950/60 text-zinc-600'
+                      }`}
+                    >
+                      {letter}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </div>
+      </motion.div>
+    );
+  }
+
+  // --- PHASE 3: REVIEW / RESULT ---
+  const winner = duel.winner;
+  const handleRematch = async () => {
+    const oppIds = duel.participantIds.filter((id) => id !== me.id);
+    if (!oppIds.length) { onClearReview(); return; }
+    try {
+      const data = await apiPost('/api/duel/challenge', session, { mode: 'country', targetIds: oppIds });
+      onStateChange(data.state);
+      onClearReview();
+      toast.success('Revanche Duel Pays envoyée');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erreur');
+    }
+  };
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
+      <div className="rounded-2xl border border-zinc-800 bg-gradient-to-b from-indigo-500/15 to-surface-900 p-5 text-center">
+        <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-300">
+          <Trophy className="h-3.5 w-3.5" />
+          Duel Pays #{duel.number}
+        </div>
+        {winner && (
+          <div className="mt-4 flex flex-col items-center">
+            <Avatar name={winner.name} size="lg" />
+            <h2 className="mt-3 text-xl font-bold text-white">{winner.name} remporte le duel</h2>
+            <p className="mt-1 text-xs text-zinc-400">
+              {duel.countryEndReason === 'max_errors'
+                ? 'Adversaire éliminé (7 erreurs atteintes)'
+                : 'Pays adverse reconstruit en premier'}
+            </p>
+          </div>
+        )}
+        <div className="mt-5 flex gap-2.5">
+          <button
+            type="button"
+            onClick={handleRematch}
+            className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-400"
+          >
+            <RotateCcw className="h-4 w-4" />
+            Revanche
+          </button>
+          <button
+            type="button"
+            onClick={onClearReview}
+            className="inline-flex items-center justify-center rounded-xl border border-zinc-800 bg-surface-950 px-4 py-2.5 text-sm font-medium text-zinc-200 hover:bg-zinc-800"
+          >
+            Salon
+          </button>
+        </div>
+      </div>
+
+      {/* Revealed Countries */}
+      <div className="rounded-2xl border border-zinc-800/80 bg-surface-900 p-4">
+        <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+          Pays secrets révélés
+        </h3>
+        <div className="space-y-2">
+          {duel.ranking.map((p, idx) => (
+            <div
+              key={p.id}
+              className="flex items-center justify-between rounded-xl border border-zinc-800/70 bg-surface-950 px-3 py-2.5"
+            >
+              <div className="flex items-center gap-2.5">
+                <span className="w-5 text-xs font-bold text-zinc-500">#{idx + 1}</span>
+                <Avatar name={p.name} size="sm" />
+                <div>
+                  <div className="text-sm font-semibold text-zinc-100">{p.name}</div>
+                  <div className="text-xs text-indigo-300">
+                    Pays : <strong>{duel.revealedCountries?.[p.id] || '—'}</strong>
+                  </div>
+                </div>
+              </div>
+              <span className="text-sm font-bold tabular-nums text-emerald-400">+{p.score} pts</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </motion.div>
+  );
+};

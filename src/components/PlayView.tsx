@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Avatar } from './Avatar';
+import { CountryDuelView } from './CountryDuelView';
 import { apiPost, formatTimer, normalizeWord } from '../lib/api';
 import { SFX } from '../lib/sound';
 import type { DuelSummary, RoomState, SessionData } from '../types';
@@ -75,6 +76,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   onStopTriggered,
   liveAnswersRef
 }) => {
+  const [duelMode, setDuelMode] = useState<'bac' | 'country'>('bac');
   const [selectedTargets, setSelectedTargets] = useState<string[]>([]);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [customCat, setCustomCat] = useState('');
@@ -112,6 +114,30 @@ export const PlayView: React.FC<PlayViewProps> = ({
     const iv = window.setInterval(tick, 400);
     return () => window.clearInterval(iv);
   }, [activeDuel?.id, activeDuel?.status, activeDuel?.endsAt]);
+
+  // --- ROUTE COUNTRY DUEL (PICKING / PLAYING / REVIEW) ---
+  if (activeDuel && activeDuel.mode === 'country') {
+    return (
+      <CountryDuelView
+        duel={activeDuel}
+        state={state}
+        session={session}
+        onStateChange={onStateChange}
+        onClearReview={onClearReview}
+      />
+    );
+  }
+  if (reviewDuel && reviewDuel.mode === 'country') {
+    return (
+      <CountryDuelView
+        duel={reviewDuel}
+        state={state}
+        session={session}
+        onStateChange={onStateChange}
+        onClearReview={onClearReview}
+      />
+    );
+  }
 
   // --- MODE 1: ACTIVE DUEL FORM + POWER-UP BAR ---
   if (activeDuel && activeDuel.status === 'playing') {
@@ -534,15 +560,19 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const unlockedBadgesCount = (me.badgeDetails || []).filter((b) => b.unlocked).length;
 
   const toggleTarget = (id: string) => {
-    setSelectedTargets((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    if (duelMode === 'country') {
+      setSelectedTargets((prev) => (prev.includes(id) ? [] : [id]));
+    } else {
+      setSelectedTargets((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+    }
   };
 
   const launchDuel = async () => {
     try {
-      const data = await apiPost('/api/duel/challenge', session, { targetIds: selectedTargets });
+      const data = await apiPost('/api/duel/challenge', session, { mode: duelMode, targetIds: selectedTargets });
       setSelectedTargets([]);
       onStateChange(data.state);
-      toast.success('Défi envoyé');
+      toast.success(duelMode === 'country' ? 'Défi Duel Pays envoyé' : 'Défi Petit Bac envoyé');
     } catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
   };
 
@@ -667,7 +697,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
           <div key={ch.id} className="rounded-2xl border border-indigo-500/40 bg-indigo-500/10 p-4">
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-indigo-300">
-                <Swords className="h-3.5 w-3.5" /> Défi en attente
+                <Swords className="h-3.5 w-3.5" /> {ch.mode === 'country' ? 'Défi Duel Pays (7 err.)' : 'Défi Petit Bac'}
               </span>
               <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-[11px] font-semibold text-indigo-200">
                 {ch.acceptedIds.length}/{ch.participants.length} prêts
@@ -716,6 +746,28 @@ export const PlayView: React.FC<PlayViewProps> = ({
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
             {onlineCount} en ligne
           </span>
+        </div>
+
+        {/* Game Mode Selector: Petit Bac vs Duel Pays */}
+        <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-surface-950 p-1">
+          <button
+            type="button"
+            onClick={() => { setDuelMode('bac'); setSelectedTargets([]); }}
+            className={`rounded-lg py-2 text-xs font-semibold transition ${
+              duelMode === 'bac' ? 'bg-surface-800 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            Petit Bac
+          </button>
+          <button
+            type="button"
+            onClick={() => { setDuelMode('country'); setSelectedTargets((prev) => prev.slice(0, 1)); }}
+            className={`rounded-lg py-2 text-xs font-semibold transition ${
+              duelMode === 'country' ? 'bg-surface-800 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200'
+            }`}
+          >
+            Duel Pays · 7 err.
+          </button>
         </div>
 
         {others.length === 0 ? (
