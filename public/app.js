@@ -970,6 +970,69 @@
     renderOnboarding();
   });
 
+  // ====== PWA INSTALL & SERVICE WORKER ======
+  let deferredInstallPrompt = null;
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  const isIOS = /iphone|ipad|ipod/i.test(window.navigator.userAgent);
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    });
+  }
+
+  function updatePwaInstallUI() {
+    const topBtn = document.getElementById('installBtn');
+    const box = document.getElementById('pwaInstallBox');
+    const hint = document.getElementById('pwaInstallHint');
+    const modalBtn = document.getElementById('modalInstallBtn');
+    if (isStandalone) {
+      topBtn?.classList.add('hidden');
+      box?.classList.add('hidden');
+      return;
+    }
+    if (deferredInstallPrompt) {
+      topBtn?.classList.remove('hidden');
+      box?.classList.remove('hidden');
+      modalBtn?.classList.remove('hidden');
+      if (hint) hint.textContent = 'Ajoute Le Petit Bac sur ton écran d’accueil pour jouer en plein écran comme une vraie appli !';
+    } else if (isIOS) {
+      topBtn?.classList.remove('hidden');
+      box?.classList.remove('hidden');
+      modalBtn?.classList.add('hidden');
+      if (hint) hint.textContent = 'Sur iPhone / Safari : appuie sur le bouton Partager (⬆️) en bas puis « Sur l’écran d’accueil » !';
+    }
+  }
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    updatePwaInstallUI();
+  });
+
+  window.addEventListener('appinstalled', () => {
+    deferredInstallPrompt = null;
+    document.getElementById('installBtn')?.classList.add('hidden');
+    document.getElementById('pwaInstallBox')?.classList.add('hidden');
+    showToast('🎉 Application installée sur ton écran d’accueil !');
+  });
+
+  async function triggerPwaInstall() {
+    if (deferredInstallPrompt) {
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice.outcome === 'accepted') deferredInstallPrompt = null;
+      updatePwaInstallUI();
+    } else if (isIOS) {
+      document.getElementById('settingsModal').classList.remove('hidden');
+      showToast('Sur iPhone : Partager ⬆️ → Sur l’écran d’accueil');
+    }
+  }
+
+  document.getElementById('installBtn')?.addEventListener('click', triggerPwaInstall);
+  document.getElementById('modalInstallBtn')?.addEventListener('click', triggerPwaInstall);
+
+  updatePwaInstallUI();
   updateSoundBtn();
   refreshState(true).then(() => { if (session.playerId) connectSSE(); }).catch(() => renderOnboarding());
 })();

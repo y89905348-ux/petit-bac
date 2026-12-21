@@ -450,7 +450,11 @@ const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'application/javascript; charset=utf-8',
-  '.json': 'application/json; charset=utf-8'
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.webp': 'image/webp'
 };
 
 function serveStatic(req, res, pathname) {
@@ -463,10 +467,12 @@ function serveStatic(req, res, pathname) {
     return fs.createReadStream(path.join(PUBLIC_DIR, 'index.html')).pipe(res);
   }
   const ext = path.extname(fullPath);
-  res.writeHead(200, {
+  const headers = {
     'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-    'Cache-Control': 'no-store'
-  });
+    'Cache-Control': ext === '.png' ? 'public, max-age=86400' : 'no-store'
+  };
+  if (pathname === '/sw.js') headers['Service-Worker-Allowed'] = '/';
+  res.writeHead(200, headers);
   fs.createReadStream(fullPath).pipe(res);
 }
 

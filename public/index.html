@@ -3,10 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#0b1020" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Petit Bac" />
+  <link rel="icon" type="image/png" href="/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
   <title>Le Petit Bac 🎓</title>
   <link rel="manifest" href="/manifest.json" />
-  <link rel="stylesheet" href="/styles.css?v=8" />
+  <link rel="stylesheet" href="/styles.css?v=9" />
 </head>
 <body>
   <div id="confettiLayer" class="fx-layer" aria-hidden="true"></div>
@@ -45,6 +50,7 @@
         <span id="roomPill" class="pill pill-blue">BAC2026</span>
       </div>
       <div class="topbar-right">
+        <button id="installBtn" class="icon-btn hidden" title="Installer l’application" aria-label="Installer">📲</button>
         <button id="soundBtn" class="icon-btn" title="Son" aria-label="Son">🔊</button>
         <button id="shareBtn" class="icon-btn" title="Inviter" aria-label="Inviter">🔗</button>
         <button id="settingsBtn" class="icon-btn" title="Options" aria-label="Options">⚙️</button>
@@ -83,6 +89,12 @@
         <div><strong>Membres :</strong> <span id="modalPlayerCount">1</span></div>
       </div>
 
+      <div id="pwaInstallBox" class="section-block hidden">
+        <h3>📲 Installer sur ton téléphone</h3>
+        <p id="pwaInstallHint" class="hint-text">Ajoute Le Petit Bac sur ton écran d’accueil pour jouer en plein écran comme une vraie appli !</p>
+        <button id="modalInstallBtn" class="btn btn-primary btn-full hidden" style="margin-top:8px;">📲 Installer l’application</button>
+      </div>
+
       <div class="section-block">
         <button id="switchPlayerBtn" class="btn btn-secondary btn-full">👤 Changer de pseudo ou de salon</button>
       </div>
@@ -103,6 +115,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/app.js?v=8"></script>
+  <script src="/app.js?v=9"></script>
 </body>
 </html>
