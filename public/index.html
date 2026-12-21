@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0b1020" />
+  <title>Le Petit Bac 🎓</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/styles.css?v=8" />
+</head>
+<body>
+  <div id="confettiLayer" class="fx-layer" aria-hidden="true"></div>
+  <div id="fxOverlay" class="fx-overlay hidden" aria-hidden="true"></div>
+
+  <!-- Onboarding -->
+  <div id="onboarding" class="onboarding hidden">
+    <div class="onboarding-card anim-pop">
+      <div class="badge-pill">🎓 LE PETIT BAC · ENTRE AMIS</div>
+      <h1>Prêt à jouer ?</h1>
+      <p class="subtitle">
+        Une lettre tirée au sort, des catégories à remplir, et dès que le premier appuie sur <strong>STOP !</strong>, toutes les copies sont remises automatiquement.
+      </p>
+
+      <form id="joinForm">
+        <label class="field-label" for="joinName">Ton pseudo</label>
+        <input id="joinName" type="text" maxlength="24" placeholder="Ex : Landry, Sarah, Karim..." required autocomplete="nickname" />
+
+        <label class="field-label">Choisis ton avatar</label>
+        <div id="avatarPicker" class="avatar-grid"></div>
+
+        <label class="field-label" for="joinRoom">Code du salon</label>
+        <input id="joinRoom" type="text" maxlength="16" placeholder="BAC2026" />
+        <p class="hint-text">Partage ce code ou le lien à tes amis pour rejoindre la même partie.</p>
+
+        <button type="submit" class="btn btn-primary btn-lg">Entrer dans le salon</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- App Shell -->
+  <div id="appShell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">🎓 <span>Petit Bac</span></div>
+        <span id="roomPill" class="pill pill-blue">BAC2026</span>
+      </div>
+      <div class="topbar-right">
+        <button id="soundBtn" class="icon-btn" title="Son" aria-label="Son">🔊</button>
+        <button id="shareBtn" class="icon-btn" title="Inviter" aria-label="Inviter">🔗</button>
+        <button id="settingsBtn" class="icon-btn" title="Options" aria-label="Options">⚙️</button>
+      </div>
+    </header>
+
+    <main id="mainContent" class="main-content"></main>
+
+    <nav id="bottomNav" class="bottom-nav" aria-label="Navigation">
+      <button class="nav-btn active" data-tab="play">
+        <span class="nav-icon">🎮</span>
+        <span class="nav-label">Jouer</span>
+      </button>
+      <button class="nav-btn" data-tab="ranking">
+        <span class="nav-icon">🏆</span>
+        <span class="nav-label">Classement</span>
+      </button>
+      <button class="nav-btn" data-tab="duels">
+        <span class="nav-icon">⚔️</span>
+        <span class="nav-label">Duels</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="true"></div>
+    <div class="modal-card anim-pop">
+      <div class="modal-header">
+        <h2>⚙️ Salon & Options</h2>
+        <button class="icon-btn" data-close-modal="true" aria-label="Fermer">✕</button>
+      </div>
+      <div class="info-box">
+        <div><strong>Salon :</strong> <span id="modalRoomCode">BAC2026</span></div>
+        <div><strong>Joueur :</strong> <span id="modalPlayerInfo"></span></div>
+        <div><strong>Membres :</strong> <span id="modalPlayerCount">1</span></div>
+      </div>
+
+      <div class="section-block">
+        <button id="switchPlayerBtn" class="btn btn-secondary btn-full">👤 Changer de pseudo ou de salon</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Duel Detail Modal -->
+  <div id="duelModal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close-modal="true"></div>
+    <div class="modal-card anim-pop">
+      <div class="modal-header">
+        <h2 id="duelModalTitle">Détail du duel</h2>
+        <button class="icon-btn" data-close-modal="true" aria-label="Fermer">✕</button>
+      </div>
+      <div id="duelModalBody"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="/app.js?v=8"></script>
+</body>
+</html>

@@ -1,0 +1,10 @@
+{
+  "name": "Le Petit Bac des Fêtes",
+  "short_name": "Petit Bac",
+  "description": "Le Petit Bac multijoueur en temps réel entre amis sur mobile avec remise automatique STOP !",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b1020",
+  "theme_color": "#0b1020",
+  "icons": []
+}

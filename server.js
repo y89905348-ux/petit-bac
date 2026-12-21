@@ -1,0 +1,756 @@
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { AVATARS, LETTERS, CATEGORIES } = require('./data/content');
+
+const PORT = Number(process.env.PORT) || 3000;
+const PUBLIC_DIR = path.join(__dirname, 'public');
+const STORE_PATH = path.join(__dirname, 'data', 'store.json');
+
+// --- Store Persistence ---
+
+function loadStore() {
+  try {
+    if (fs.existsSync(STORE_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(STORE_PATH, 'utf8'));
+      if (parsed && parsed.version === 5 && parsed.rooms) return parsed;
+    }
+  } catch (err) {
+    console.error('Erreur chargement store.json:', err.message);
+  }
+  return { version: 5, rooms: {} };
+}
+
+let store = loadStore();
+
+function saveStore() {
+  try {
+    const tmp = STORE_PATH + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
+    fs.renameSync(tmp, STORE_PATH);
+  } catch (err) {
+    console.error('Erreur sauvegarde store.json:', err.message);
+  }
+}
+
+// --- Real-Time SSE & Online Presence ---
+// sseClients: roomCode -> Set<{ res, playerId }>
+const sseClients = new Map();
+const duelTimers = new Map(); // duelId -> Timeout
+
+function getOnlinePlayerIds(roomCode) {
+  const set = sseClients.get(roomCode);
+  const online = new Set();
+  if (!set) return online;
+  for (const client of set) {
+    if (client.playerId) online.add(client.playerId);
+  }
+  return online;
+}
+
+function broadcast(roomCode, eventObj) {
+  const set = sseClients.get(roomCode);
+  if (!set || set.size === 0) return;
+  const payload = `data: ${JSON.stringify(eventObj)}\n\n`;
+  for (const client of set) {
+    try {
+      client.res.write(payload);
+    } catch {
+      set.delete(client);
+    }
+  }
+}
+
+function clearDuelTimer(duelId) {
+  const t = duelTimers.get(duelId);
+  if (t) {
+    clearTimeout(t);
+    duelTimers.delete(duelId);
+  }
+}
+
+// --- Helpers ---
+
+function normalizeRoomCode(code) {
+  const clean = String(code || 'BAC2026').toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 16);
+  return clean || 'BAC2026';
+}
+
+function normalizeWord(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9 -]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isPlausibleWord(norm) {
+  const lettersOnly = norm.replace(/[^A-Z]/g, '');
+  if (lettersOnly.length < 2) return false;
+  if (/([A-Z])\1{2,}/.test(lettersOnly)) return false; // ex: AAA, MMMM
+  if (lettersOnly.length >= 5 && !/[AEIOUY]/.test(lettersOnly)) return false; // charabia sans voyelle
+  return true;
+}
+
+function getCountdownInfo() {
+  const target = Date.UTC(2027, 0, 1, 0, 0, 0);
+  return { daysLeft: Math.max(0, Math.ceil((target - Date.now()) / 86400000)) };
+}
+
+function getOrCreateRoom(rawCode) {
+  const code = normalizeRoomCode(rawCode);
+  if (!store.rooms[code]) {
+    store.rooms[code] = {
+      code,
+      createdAt: new Date().toISOString(),
+      players: {},
+      selectedCategories: CATEGORIES.map((c) => c.id),
+      roundDurationSec: 120,
+      usedLetters: [],
+      duels: [] // all duels (pending, playing, stopping, review, declined)
+    };
+    saveStore();
+  }
+  return store.rooms[code];
+}
+
+// --- Automatic System Correction Engine ---
+
+function evaluateDuel(room, duel) {
+  const catIds = duel.categories;
+  const pIds = duel.participantIds;
+  const overrides = duel.overrides || {}; // { "pid:cid": 'valid' | 'invalid' }
+
+  const wordCounts = {};
+  const autoFlags = {};
+
+  for (const cid of catIds) {
+    wordCounts[cid] = {};
+    for (const pid of pIds) {
+      const raw = String(duel.answers[pid]?.[cid] || '').trim();
+      const norm = normalizeWord(raw);
+      const key = `${pid}:${cid}`;
+      const ov = overrides[key];
+
+      let valid = false;
+      let autoReason = null;
+
+      if (!norm) {
+        autoReason = 'empty';
+      } else if (!norm.startsWith(duel.letter)) {
+        autoReason = 'wrong_letter';
+      } else if (ov === 'invalid') {
+        autoReason = 'invalid';
+      } else if (ov === 'valid') {
+        valid = true;
+      } else if (!isPlausibleWord(norm)) {
+        autoReason = 'auto_rejected';
+      } else {
+        valid = true;
+      }
+
+      autoFlags[key] = { raw, norm, valid, autoReason };
+      if (valid) {
+        wordCounts[cid][norm] = (wordCounts[cid][norm] || 0) + 1;
+      }
+    }
+  }
+
+  const perPlayer = {};
+  for (const pid of pIds) {
+    let total = 0;
+    const details = {};
+    for (const cid of catIds) {
+      const key = `${pid}:${cid}`;
+      const f = autoFlags[key];
+      let status = f.autoReason || 'empty';
+      let points = 0;
+
+      if (f.valid) {
+        if (wordCounts[cid][f.norm] > 1) {
+          status = 'duplicate';
+          points = 10;
+        } else {
+          status = 'unique';
+          points = 20;
+        }
+      }
+
+      total += points;
+      details[cid] = {
+        raw: f.raw,
+        status,
+        points,
+        valid: f.valid
+      };
+    }
+    perPlayer[pid] = { total, details };
+  }
+
+  return perPlayer;
+}
+
+function buildDuelSummary(room, duel) {
+  const cats = duel.categories.map((cid) => CATEGORIES.find((c) => c.id === cid)).filter(Boolean);
+  const participants = duel.participantIds.map((pid) => ({
+    id: pid,
+    name: room.players[pid]?.name || 'Joueur',
+    avatar: room.players[pid]?.avatar || '🎓'
+  }));
+
+  const evaluation = duel.status === 'review' ? evaluateDuel(room, duel) : null;
+  let ranking = [];
+  let winner = null;
+  if (evaluation) {
+    ranking = participants
+      .map((p) => ({ ...p, score: evaluation[p.id]?.total || 0 }))
+      .sort((a, b) => b.score - a.score);
+    winner = ranking[0] || null;
+  }
+
+  return {
+    id: duel.id,
+    number: duel.number,
+    status: duel.status, // 'pending' | 'playing' | 'stopping' | 'review' | 'declined'
+    letter: duel.letter,
+    challengerId: duel.challengerId,
+    challengerName: room.players[duel.challengerId]?.name || 'Joueur',
+    participantIds: duel.participantIds,
+    acceptedIds: duel.acceptedIds,
+    participants,
+    categories: cats,
+    startedAt: duel.startedAt,
+    endsAt: duel.endsAt || null,
+    stoppedById: duel.stoppedById,
+    stoppedByName: duel.stoppedReason === 'timeout' ? '⏱️ Temps écoulé' : duel.stoppedById ? room.players[duel.stoppedById]?.name : null,
+    stoppedReason: duel.stoppedReason || null,
+    ranking,
+    winner,
+    evaluation
+  };
+}
+
+function computeLeaderboard(room) {
+  const onlineSet = getOnlinePlayerIds(room.code);
+  const totals = {};
+  const wins = {};
+  const played = {};
+
+  for (const pid of Object.keys(room.players)) {
+    totals[pid] = 0;
+    wins[pid] = 0;
+    played[pid] = 0;
+  }
+
+  for (const duel of room.duels) {
+    if (duel.status !== 'review') continue;
+    const evalRes = evaluateDuel(room, duel);
+    let best = -1;
+    let bestPid = null;
+    for (const pid of duel.participantIds) {
+      if (totals[pid] === undefined) continue;
+      const pts = evalRes[pid]?.total || 0;
+      totals[pid] += pts;
+      played[pid] += 1;
+      if (pts > best) {
+        best = pts;
+        bestPid = pid;
+      }
+    }
+    if (bestPid && best > 0) wins[bestPid] += 1;
+  }
+
+  return Object.values(room.players)
+    .map((p) => ({
+      id: p.id,
+      name: p.name,
+      avatar: p.avatar,
+      online: onlineSet.has(p.id),
+      totalScore: totals[p.id] || 0,
+      wins: wins[p.id] || 0,
+      duelsPlayed: played[p.id] || 0
+    }))
+    .sort((a, b) => b.totalScore - a.totalScore || b.wins - a.wins || a.name.localeCompare(b.name));
+}
+
+// --- Duel State Transitions ---
+
+function startDuelNow(room, duel) {
+  let pool = LETTERS.filter((l) => !room.usedLetters.includes(l));
+  if (pool.length === 0) {
+    room.usedLetters = [];
+    pool = [...LETTERS];
+  }
+  const letter = pool[Math.floor(Math.random() * pool.length)];
+  room.usedLetters.push(letter);
+
+  const now = Date.now();
+  duel.letter = letter;
+  duel.status = 'playing';
+  duel.startedAt = now;
+  duel.endsAt = duel.durationSec > 0 ? now + duel.durationSec * 1000 : null;
+  duel.answers = {};
+  duel.submitted = {};
+  duel.overrides = {};
+
+  if (duel.endsAt) {
+    const timer = setTimeout(() => triggerDuelTimeout(room, duel.id), duel.durationSec * 1000);
+    duelTimers.set(duel.id, timer);
+  }
+
+  saveStore();
+  broadcast(room.code, {
+    type: 'DUEL_START',
+    duelId: duel.id,
+    letter: duel.letter,
+    number: duel.number,
+    participantIds: duel.participantIds
+  });
+}
+
+function finalizeDuelToReview(room, duel) {
+  clearDuelTimer(duel.id);
+  if (duel.status === 'review') return;
+  duel.status = 'review';
+  saveStore();
+  broadcast(room.code, {
+    type: 'DUEL_REVIEW',
+    duelId: duel.id,
+    participantIds: duel.participantIds
+  });
+}
+
+function triggerDuelTimeout(room, duelId) {
+  const duel = room.duels.find((d) => d.id === duelId);
+  if (!duel || duel.status !== 'playing') return;
+
+  duel.status = 'stopping';
+  duel.stoppedById = null;
+  duel.stoppedReason = 'timeout';
+  saveStore();
+
+  broadcast(room.code, {
+    type: 'DUEL_STOP',
+    duelId: duel.id,
+    stoppedById: null,
+    stoppedByName: '⏱️ TEMPS ÉCOULÉ',
+    participantIds: duel.participantIds
+  });
+
+  setTimeout(() => {
+    if (duel.status === 'stopping') finalizeDuelToReview(room, duel);
+  }, 1500);
+}
+
+// --- Build Client State ---
+
+function buildRoomState(room, playerId) {
+  // Check expired timers
+  for (const d of room.duels) {
+    if (d.status === 'playing' && d.endsAt && Date.now() >= d.endsAt) {
+      triggerDuelTimeout(room, d.id);
+    }
+  }
+
+  const players = computeLeaderboard(room);
+  const me = playerId ? players.find((p) => p.id === playerId) || null : null;
+
+  // Active duel for this player (playing or stopping)
+  const myActiveDuelRaw = playerId
+    ? room.duels.find((d) => (d.status === 'playing' || d.status === 'stopping') && d.participantIds.includes(playerId))
+    : null;
+
+  let activeDuel = null;
+  if (myActiveDuelRaw) {
+    const sum = buildDuelSummary(room, myActiveDuelRaw);
+    const progress = myActiveDuelRaw.participantIds.map((pid) => {
+      const ans = myActiveDuelRaw.answers[pid] || {};
+      const filled = myActiveDuelRaw.categories.filter((cid) => normalizeWord(ans[cid]).startsWith(myActiveDuelRaw.letter)).length;
+      return {
+        id: pid,
+        name: room.players[pid]?.name || 'Joueur',
+        avatar: room.players[pid]?.avatar || '🎓',
+        filled,
+        total: myActiveDuelRaw.categories.length
+      };
+    });
+    activeDuel = {
+      ...sum,
+      myAnswers: myActiveDuelRaw.answers[playerId] || {},
+      progress
+    };
+  }
+
+  // Pending challenges involving me
+  const pendingChallenges = playerId
+    ? room.duels
+        .filter((d) => d.status === 'pending' && d.participantIds.includes(playerId))
+        .map((d) => buildDuelSummary(room, d))
+    : [];
+
+  // Latest completed duel I participated in (or latest in room)
+  const completedDuels = room.duels
+    .filter((d) => d.status === 'review')
+    .slice()
+    .reverse()
+    .map((d) => buildDuelSummary(room, d));
+
+  const latestMyReview = playerId
+    ? completedDuels.find((d) => d.participantIds.includes(playerId)) || null
+    : null;
+
+  return {
+    roomCode: room.code,
+    countdown: getCountdownInfo(),
+    avatars: AVATARS,
+    allCategories: CATEGORIES,
+    selectedCategories: room.selectedCategories,
+    roundDurationSec: room.roundDurationSec,
+    me,
+    players,
+    activeDuel,
+    pendingChallenges,
+    latestMyReview,
+    duelsHistory: completedDuels
+  };
+}
+
+// --- HTTP Helpers ---
+
+function sendJson(res, status, data) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store'
+  });
+  res.end(JSON.stringify(data));
+}
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+      if (raw.length > 100000) {
+        reject(new Error('Payload trop grand'));
+        req.destroy();
+      }
+    });
+    req.on('end', () => {
+      if (!raw) return resolve({});
+      try { resolve(JSON.parse(raw)); } catch { reject(new Error('JSON invalide')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8'
+};
+
+function serveStatic(req, res, pathname) {
+  const filePath = pathname === '/' ? '/index.html' : pathname;
+  const safePath = path.normalize(filePath).replace(/^(\.\.[/\\])+/, '');
+  const fullPath = path.join(PUBLIC_DIR, safePath);
+
+  if (!fullPath.startsWith(PUBLIC_DIR) || !fs.existsSync(fullPath) || fs.statSync(fullPath).isDirectory()) {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    return fs.createReadStream(path.join(PUBLIC_DIR, 'index.html')).pipe(res);
+  }
+  const ext = path.extname(fullPath);
+  res.writeHead(200, {
+    'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+    'Cache-Control': 'no-store'
+  });
+  fs.createReadStream(fullPath).pipe(res);
+}
+
+// --- API Router ---
+
+async function handleApi(req, res, urlObj) {
+  const { pathname, searchParams } = urlObj;
+
+  // Real-time SSE + Online presence tracking
+  if (req.method === 'GET' && pathname === '/api/events') {
+    const code = normalizeRoomCode(searchParams.get('room'));
+    const pid = searchParams.get('playerId') || null;
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      Connection: 'keep-alive'
+    });
+    res.write(`data: ${JSON.stringify({ type: 'CONNECTED', room: code })}\n\n`);
+
+    if (!sseClients.has(code)) sseClients.set(code, new Set());
+    const clientObj = { res, playerId: pid };
+    sseClients.get(code).add(clientObj);
+    broadcast(code, { type: 'PRESENCE' });
+
+    const ping = setInterval(() => {
+      try { res.write(': ping\n\n'); } catch { clearInterval(ping); }
+    }, 18000);
+
+    req.on('close', () => {
+      clearInterval(ping);
+      sseClients.get(code)?.delete(clientObj);
+      broadcast(code, { type: 'PRESENCE' });
+    });
+    return;
+  }
+
+  if (req.method === 'GET' && pathname === '/api/state') {
+    const room = getOrCreateRoom(searchParams.get('room'));
+    return sendJson(res, 200, buildRoomState(room, searchParams.get('playerId') || null));
+  }
+
+  if (req.method !== 'POST') return sendJson(res, 405, { error: 'Méthode non autorisée' });
+
+  const body = await readJsonBody(req);
+  const room = getOrCreateRoom(body.room);
+
+  // Join
+  if (pathname === '/api/join') {
+    const name = String(body.name || '').trim().slice(0, 24);
+    if (!name) return sendJson(res, 400, { error: 'Entre ton pseudo !' });
+    const avatar = AVATARS.includes(body.avatar) ? body.avatar : AVATARS[0];
+    let playerId = body.playerId && room.players[body.playerId] ? body.playerId : null;
+
+    if (!playerId) {
+      const existing = Object.values(room.players).find((p) => p.name.toLowerCase() === name.toLowerCase());
+      if (existing) {
+        playerId = existing.id;
+        existing.avatar = avatar;
+      } else {
+        playerId = 'p_' + crypto.randomBytes(6).toString('hex');
+        room.players[playerId] = { id: playerId, name, avatar, joinedAt: new Date().toISOString() };
+      }
+    } else {
+      room.players[playerId].name = name;
+      room.players[playerId].avatar = avatar;
+    }
+
+    saveStore();
+    broadcast(room.code, { type: 'STATE' });
+    return sendJson(res, 200, { playerId, state: buildRoomState(room, playerId) });
+  }
+
+  const playerId = body.playerId;
+  const player = playerId ? room.players[playerId] : null;
+  if (!player) return sendJson(res, 401, { error: 'Reconnecte-toi pour jouer.' });
+
+  // Update salon default categories & timer
+  if (pathname === '/api/settings') {
+    if (Array.isArray(body.categories)) {
+      const validIds = body.categories.filter((id) => CATEGORIES.some((c) => c.id === id));
+      if (validIds.length < 4) return sendJson(res, 400, { error: 'Choisis au moins 4 catégories !' });
+      room.selectedCategories = validIds;
+    }
+    if (body.roundDurationSec !== undefined) {
+      const dur = Number(body.roundDurationSec);
+      if ([0, 60, 90, 120, 180].includes(dur)) room.roundDurationSec = dur;
+    }
+    saveStore();
+    broadcast(room.code, { type: 'STATE' });
+    return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+  }
+
+  // Launch a Duel challenge against 1 or more online players
+  if (pathname === '/api/duel/challenge') {
+    const rawTargets = Array.isArray(body.targetIds) ? body.targetIds : [];
+    const targets = [...new Set(rawTargets)].filter((id) => id !== playerId && room.players[id]);
+    if (targets.length === 0) {
+      return sendJson(res, 400, { error: 'Sélectionne au moins 1 joueur en ligne à défier !' });
+    }
+
+    // Prevent launching if already in an active duel
+    const busy = room.duels.find((d) => (d.status === 'playing' || d.status === 'stopping') && d.participantIds.includes(playerId));
+    if (busy) return sendJson(res, 400, { error: 'Tu as déjà un duel en cours !' });
+
+    const duel = {
+      id: 'duel_' + crypto.randomBytes(4).toString('hex'),
+      number: room.duels.filter((d) => d.status !== 'declined').length + 1,
+      status: 'pending',
+      challengerId: playerId,
+      participantIds: [playerId, ...targets],
+      acceptedIds: [playerId],
+      categories: [...room.selectedCategories],
+      durationSec: room.roundDurationSec,
+      letter: null,
+      startedAt: null,
+      endsAt: null,
+      stoppedById: null,
+      stoppedReason: null,
+      answers: {},
+      submitted: {},
+      overrides: {}
+    };
+
+    room.duels.push(duel);
+    saveStore();
+    broadcast(room.code, {
+      type: 'CHALLENGE',
+      duelId: duel.id,
+      challengerName: player.name,
+      targetIds: targets
+    });
+    return sendJson(res, 200, { duelId: duel.id, state: buildRoomState(room, playerId) });
+  }
+
+  // Accept or Decline a Duel challenge
+  if (pathname === '/api/duel/respond') {
+    const duel = room.duels.find((d) => d.id === body.duelId);
+    if (!duel || duel.status !== 'pending') return sendJson(res, 400, { error: 'Défi introuvable ou déjà démarré.' });
+    if (!duel.participantIds.includes(playerId)) return sendJson(res, 403, { error: 'Tu n’es pas invité à ce duel.' });
+
+    if (!body.accept) {
+      duel.participantIds = duel.participantIds.filter((id) => id !== playerId);
+      if (duel.participantIds.length < 2) {
+        duel.status = 'declined';
+      }
+      saveStore();
+      broadcast(room.code, { type: 'STATE' });
+      return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+    }
+
+    if (!duel.acceptedIds.includes(playerId)) {
+      duel.acceptedIds.push(playerId);
+    }
+
+    // As soon as all invited players have accepted -> System draws the letter & starts!
+    if (duel.acceptedIds.length >= duel.participantIds.length) {
+      startDuelNow(room, duel);
+    } else {
+      saveStore();
+      broadcast(room.code, { type: 'STATE' });
+    }
+
+    return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+  }
+
+  // Challenger can force-start a multi-player duel once at least 1 opponent accepted
+  if (pathname === '/api/duel/start-now') {
+    const duel = room.duels.find((d) => d.id === body.duelId);
+    if (!duel || duel.status !== 'pending') return sendJson(res, 400, { error: 'Défi introuvable.' });
+    if (duel.challengerId !== playerId) return sendJson(res, 403, { error: 'Seul le lanceur peut démarrer.' });
+    if (duel.acceptedIds.length < 2) return sendJson(res, 400, { error: 'Attends qu’au moins 1 adversaire accepte !' });
+    duel.participantIds = [...duel.acceptedIds];
+    startDuelNow(room, duel);
+    return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+  }
+
+  // Live draft save
+  if (pathname === '/api/duel/draft') {
+    const duel = room.duels.find((d) => d.id === body.duelId);
+    if (!duel || duel.status !== 'playing' || !duel.participantIds.includes(playerId)) {
+      return sendJson(res, 200, { ok: false });
+    }
+    const clean = {};
+    for (const cid of duel.categories) clean[cid] = String(body.answers?.[cid] || '').trim().slice(0, 60);
+    duel.answers[playerId] = clean;
+    broadcast(room.code, { type: 'PROGRESS', duelId: duel.id });
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // STOP ! -> Locks duel & auto-submits opponent(s) -> Automatic System Correction
+  if (pathname === '/api/duel/stop') {
+    const duel = room.duels.find((d) => d.id === body.duelId);
+    if (!duel || duel.status !== 'playing' || !duel.participantIds.includes(playerId)) {
+      return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+    }
+
+    const clean = {};
+    let validCount = 0;
+    for (const cid of duel.categories) {
+      const val = String(body.answers?.[cid] || '').trim().slice(0, 60);
+      clean[cid] = val;
+      if (normalizeWord(val).startsWith(duel.letter)) validCount++;
+    }
+
+    if (validCount < duel.categories.length && !body.force) {
+      return sendJson(res, 400, {
+        error: `Remplis toutes les cases avec la lettre ${duel.letter} avant STOP ! (${validCount}/${duel.categories.length})`
+      });
+    }
+
+    clearDuelTimer(duel.id);
+    duel.answers[playerId] = clean;
+    duel.submitted[playerId] = true;
+    duel.status = 'stopping';
+    duel.stoppedById = playerId;
+    duel.stoppedReason = 'player';
+    saveStore();
+
+    broadcast(room.code, {
+      type: 'DUEL_STOP',
+      duelId: duel.id,
+      stoppedById: playerId,
+      stoppedByName: player.name,
+      participantIds: duel.participantIds
+    });
+
+    setTimeout(() => {
+      if (duel.status === 'stopping') finalizeDuelToReview(room, duel);
+    }, 1500);
+
+    return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+  }
+
+  // Auto-submit from opponent(s) on STOP
+  if (pathname === '/api/duel/autosubmit') {
+    const duel = room.duels.find((d) => d.id === body.duelId);
+    if (!duel || (duel.status !== 'stopping' && duel.status !== 'playing') || !duel.participantIds.includes(playerId)) {
+      return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+    }
+    const clean = {};
+    for (const cid of duel.categories) clean[cid] = String(body.answers?.[cid] || '').trim().slice(0, 60);
+    duel.answers[playerId] = clean;
+    duel.submitted[playerId] = true;
+
+    const allDone = duel.participantIds.every((pid) => duel.submitted[pid]);
+    if (duel.status === 'stopping' && allDone) {
+      finalizeDuelToReview(room, duel);
+    } else {
+      saveStore();
+    }
+    return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+  }
+
+  // Optional override on a corrected word
+  if (pathname === '/api/duel/override') {
+    const duel = room.duels.find((d) => d.id === body.duelId);
+    if (!duel || duel.status !== 'review') return sendJson(res, 400, { error: 'Duel introuvable.' });
+    const key = `${body.targetPlayerId}:${body.categoryId}`;
+    const evalBefore = evaluateDuel(room, duel)[body.targetPlayerId]?.details?.[body.categoryId];
+    duel.overrides[key] = evalBefore?.valid ? 'invalid' : 'valid';
+    saveStore();
+    broadcast(room.code, { type: 'STATE' });
+    return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+  }
+
+  return sendJson(res, 404, { error: 'Route API introuvable' });
+}
+
+// --- Server ---
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    if (urlObj.pathname.startsWith('/api/')) {
+      await handleApi(req, res, urlObj);
+    } else {
+      serveStatic(req, res, urlObj.pathname);
+    }
+  } catch (err) {
+    console.error('Erreur serveur:', err);
+    sendJson(res, 500, { error: err.message || 'Erreur interne du serveur' });
+  }
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`🎓 LE PETIT BAC DUELS EN LIGNE lancé sur http://localhost:${PORT}`);
+});

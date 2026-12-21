@@ -1,0 +1,13 @@
+{
+  "name": "petit-bac-des-fetes",
+  "version": "4.0.0",
+  "description": "Le Petit Bac multijoueur en temps réel entre amis sur mobile avec soumission automatique STOP !",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
