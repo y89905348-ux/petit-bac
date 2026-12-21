@@ -23,7 +23,11 @@ import {
   Award,
   Lock,
   BookOpen,
-  Crown
+  Crown,
+  Radio,
+  Eye,
+  Activity,
+  MessageSquare
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Avatar } from './Avatar';
@@ -78,6 +82,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
 }) => {
   const [duelMode, setDuelMode] = useState<'bac' | 'country'>('bac');
   const [selectedTargets, setSelectedTargets] = useState<string[]>([]);
+  const [spectatingId, setSpectatingId] = useState<string | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [customCat, setCustomCat] = useState('');
   const [reviewOpen, setReviewOpen] = useState(false);
@@ -114,6 +119,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
     const iv = window.setInterval(tick, 400);
     return () => window.clearInterval(iv);
   }, [activeDuel?.id, activeDuel?.status, activeDuel?.endsAt]);
+
+  const sendReaction = async (label: string) => {
+    try {
+      await apiPost('/api/reaction', session, { label });
+      SFX.tick();
+    } catch {}
+  };
 
   // --- ROUTE COUNTRY DUEL (PICKING / PLAYING / REVIEW) ---
   if (activeDuel && activeDuel.mode === 'country') {
@@ -437,6 +449,20 @@ export const PlayView: React.FC<PlayViewProps> = ({
           >
             Retour au tableau de bord
           </button>
+
+          <div className="mt-3 flex flex-wrap justify-center gap-1.5 border-t border-zinc-800/80 pt-3">
+            {['Bien joué !', 'Chaud !', 'Revanche !', 'Incroyable !'].map((lbl) => (
+              <button
+                key={lbl}
+                type="button"
+                onClick={() => sendReaction(lbl)}
+                className="inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-surface-950 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:border-indigo-500/50 hover:text-white"
+              >
+                <MessageSquare className="h-3 w-3 text-indigo-400" />
+                {lbl}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="rounded-2xl border border-zinc-800/80 bg-surface-900 p-4">
@@ -689,6 +715,41 @@ export const PlayView: React.FC<PlayViewProps> = ({
         </div>
       </div>
 
+      {/* LIVE MATCHES BANNER (SPECTATOR MODE) */}
+      {(state.liveDuels || []).length > 0 && (
+        <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-3.5">
+          <div className="mb-2.5 flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-rose-300">
+              <Radio className="h-3.5 w-3.5 animate-pulse" /> Matchs en direct ({state.liveDuels!.length})
+            </span>
+          </div>
+          <div className="space-y-2">
+            {state.liveDuels!.map((ld) => (
+              <button
+                key={ld.id}
+                type="button"
+                onClick={() => setSpectatingId(ld.id)}
+                className="flex w-full items-center justify-between rounded-xl border border-rose-500/20 bg-surface-950/80 px-3 py-2.5 text-left transition hover:border-rose-400/50"
+              >
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold text-white">
+                    {ld.participants.map((p) => p.name).join(' vs ')}
+                  </div>
+                  <div className="text-[11px] text-zinc-400">
+                    {ld.mode === 'country'
+                      ? `Duel Pays #${ld.number} · ${ld.status === 'picking' ? 'Choix des pays...' : 'En cours'}`
+                      : `Petit Bac #${ld.number} · Lettre ${ld.letter}`}
+                  </div>
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-rose-500/20 px-2.5 py-1 text-[11px] font-semibold text-rose-200">
+                  <Eye className="h-3.5 w-3.5" /> Voir
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Pending Challenges */}
       {state.pendingChallenges.map((ch) => {
         const iAccepted = ch.acceptedIds.includes(me.id);
@@ -804,7 +865,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     <div className="flex items-center gap-3">
                       <Avatar name={p.name} size="sm" online={p.online} />
                       <div>
-                        <div className="text-sm font-semibold text-zinc-100">{p.name}</div>
+                        <div className="flex items-center gap-1.5 text-sm font-semibold text-zinc-100">
+                          <span>{p.name}</span>
+                          {p.inDuel && (
+                            <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
+                              En duel
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[11px] text-zinc-500">
                           Niv. {p.level} · {p.online ? 'En ligne' : 'Hors ligne'} · {p.totalScore} pts
                         </div>
@@ -930,6 +998,117 @@ export const PlayView: React.FC<PlayViewProps> = ({
           })}
         </div>
       </div>
+
+      {/* LIVE ACTIVITY FEED */}
+      {(state.activity || []).length > 0 && (
+        <div className="rounded-2xl border border-zinc-800/90 bg-surface-900 p-4">
+          <div className="mb-2.5 flex items-center gap-2">
+            <Activity className="h-4 w-4 text-indigo-400" />
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Activité du salon</h3>
+          </div>
+          <div className="space-y-1.5">
+            {state.activity!.slice(0, 6).map((ev) => (
+              <div key={ev.id} className="flex items-center justify-between text-xs text-zinc-300">
+                <span className="truncate">{ev.text}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* SPECTATOR MODAL */}
+      {(() => {
+        const spec = spectatingId ? (state.liveDuels || []).find((d) => d.id === spectatingId) : null;
+        if (!spec) return null;
+        return (
+          <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
+            <div className="absolute inset-0 bg-black/75 backdrop-blur-sm" onClick={() => setSpectatingId(null)} />
+            <div className="relative z-10 w-full max-w-md rounded-t-2xl border border-zinc-800 bg-surface-900 p-5 sm:rounded-2xl">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-rose-400">
+                  <Radio className="h-3.5 w-3.5 animate-pulse" />
+                  Spectateur · {spec.mode === 'country' ? `Duel Pays #${spec.number}` : `Petit Bac #${spec.number}`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSpectatingId(null)}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <h3 className="mt-2 text-base font-bold text-white">
+                {spec.participants.map((p) => p.name).join(' vs ')}
+              </h3>
+
+              {spec.mode === 'country' ? (
+                <div className="mt-4 space-y-3">
+                  {spec.status === 'picking' ? (
+                    <p className="text-xs text-zinc-400">Les joueurs choisissent leur pays secret...</p>
+                  ) : (
+                    (spec.spectatorSides || []).map((side) => (
+                      <div key={side.id} className="rounded-xl border border-zinc-800 bg-surface-950 p-3">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-semibold text-zinc-100">
+                            {side.name} {spec.turnPlayerId === side.id ? '(à son tour)' : ''}
+                          </span>
+                          <span className="text-rose-400">{side.errors}/{side.maxErrors} err.</span>
+                        </div>
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          {side.maskedTarget.map((ch, i) => (
+                            <span
+                              key={i}
+                              className={`flex h-7 w-6 items-center justify-center rounded border text-xs font-bold ${
+                                ch ? 'border-indigo-500/50 bg-indigo-500/20 text-white' : 'border-zinc-800 bg-surface-900 text-zinc-600'
+                              }`}
+                            >
+                              {ch || ''}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              ) : (
+                <div className="mt-4 space-y-2.5">
+                  <div className="text-xs text-zinc-400">
+                    Lettre en cours : <strong className="text-indigo-300">{spec.letter}</strong>
+                  </div>
+                  {(spec.progress || []).map((p) => (
+                    <div key={p.id} className="rounded-xl border border-zinc-800 bg-surface-950 p-3">
+                      <div className="mb-1.5 flex justify-between text-xs">
+                        <span className="font-semibold text-zinc-100">{p.name}</span>
+                        <span className="tabular-nums text-indigo-300">{p.filled}/{p.total}</span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                        <div
+                          className="h-full rounded-full bg-indigo-500 transition-all"
+                          style={{ width: `${Math.round((p.filled / Math.max(1, p.total)) * 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="mt-4 flex flex-wrap gap-1.5 border-t border-zinc-800 pt-3">
+                {['Bien joué !', 'Chaud !', 'Incroyable !'].map((lbl) => (
+                  <button
+                    key={lbl}
+                    type="button"
+                    onClick={() => sendReaction(lbl)}
+                    className="flex-1 rounded-lg border border-zinc-800 bg-surface-950 py-2 text-xs font-semibold text-zinc-300 hover:border-indigo-500/50 hover:text-white"
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Collapsible Rules & Categories */}
       <button

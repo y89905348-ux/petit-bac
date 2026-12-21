@@ -26,6 +26,7 @@ export interface Player {
   name: string;
   avatar: string;
   online: boolean;
+  inDuel?: boolean;
   totalScore: number;
   wins: number;
   duelsPlayed: number;
@@ -106,6 +107,15 @@ export interface DuelSummary {
   myAnswers?: Record<string, string>;
   myActivePowerups?: { double?: boolean };
   progress?: Array<{ id: string; name: string; avatar: string; filled: number; total: number }>;
+  turnPlayerId?: string | null;
+  spectatorSides?: Array<{ id: string; name: string; errors: number; maxErrors: number; maskedTarget: Array<string | null> }>;
+}
+
+export interface ActivityEvent {
+  id: string;
+  kind: 'challenge' | 'start' | 'win' | 'stop';
+  text: string;
+  at: number;
 }
 
 export interface RoomState {
@@ -122,6 +132,8 @@ export interface RoomState {
   me: Player | null;
   players: Player[];
   activeDuel: DuelSummary | null;
+  liveDuels?: DuelSummary[];
+  activity?: ActivityEvent[];
   pendingChallenges: DuelSummary[];
   duelsHistory: DuelSummary[];
 }

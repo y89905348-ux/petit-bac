@@ -217,14 +217,25 @@ function getOrCreateRoom(rawCode) {
       selectedCategories: CATEGORIES.map((c) => c.id),
       roundDurationSec: 120,
       usedLetters: [],
-      duels: []
+      duels: [],
+      activity: []
     };
     saveStore();
   }
-  if (!Array.isArray(store.rooms[code].customCategories)) {
-    store.rooms[code].customCategories = [];
-  }
+  if (!Array.isArray(store.rooms[code].customCategories)) store.rooms[code].customCategories = [];
+  if (!Array.isArray(store.rooms[code].activity)) store.rooms[code].activity = [];
   return store.rooms[code];
+}
+
+function addActivity(room, kind, text) {
+  if (!Array.isArray(room.activity)) room.activity = [];
+  room.activity.unshift({
+    id: crypto.randomBytes(4).toString('hex'),
+    kind, // 'challenge' | 'start' | 'win' | 'stop'
+    text,
+    at: Date.now()
+  });
+  if (room.activity.length > 20) room.activity = room.activity.slice(0, 20);
 }
 
 // --- Optional AI Word Verification (Gemini) ---
@@ -506,6 +517,13 @@ function computeLeaderboard(room) {
     if (s.uniques > maxUniques) { maxUniques = s.uniques; topUniquePid = pid; }
   }
 
+  const inDuelSet = new Set();
+  for (const duel of room.duels) {
+    if (['picking', 'playing', 'stopping'].includes(duel.status)) {
+      for (const pid of duel.participantIds) inDuelSet.add(pid);
+    }
+  }
+
   const list = Object.values(room.players)
     .map((p) => {
       const s = stats[p.id];
@@ -527,6 +545,7 @@ function computeLeaderboard(room) {
         name: p.name,
         avatar: p.avatar,
         online: onlineSet.has(p.id),
+        inDuel: inDuelSet.has(p.id),
         totalScore: s.totalScore,
         wins: s.wins,
         duelsPlayed: s.duelsPlayed,
@@ -620,6 +639,10 @@ async function finalizeDuelToReview(room, duel) {
     await runAiVerification(room, duel);
     duel.status = 'review';
     delete duel._finalizing;
+    const sum = buildDuelSummary(room, duel);
+    if (sum.winner) {
+      addActivity(room, 'win', `${sum.winner.name} remporte le Duel #${duel.number} (${sum.winner.score} pts)`);
+    }
     saveStore();
     broadcast(room.code, {
       type: 'DUEL_REVIEW',
@@ -629,6 +652,10 @@ async function finalizeDuelToReview(room, duel) {
   } catch {
     duel.status = 'review';
     delete duel._finalizing;
+    const sum = buildDuelSummary(room, duel);
+    if (sum.winner) {
+      addActivity(room, 'win', `${sum.winner.name} remporte le Duel #${duel.number} (${sum.winner.score} pts)`);
+    }
     saveStore();
     broadcast(room.code, { type: 'DUEL_REVIEW', duelId: duel.id, participantIds: duel.participantIds });
   }
@@ -739,6 +766,34 @@ function buildRoomState(room, playerId) {
     .reverse()
     .map((d) => buildDuelSummary(room, d));
 
+  // All live duels in the room (so everyone can see who is fighting & spectate!)
+  const liveDuels = room.duels
+    .filter((d) => ['picking', 'playing', 'stopping'].includes(d.status))
+    .map((d) => {
+      const base = buildDuelSummary(room, d);
+      if (d.mode === 'country') {
+        const sides = d.participantIds.map((pid) => {
+          const oppId = d.participantIds.find((id) => id !== pid);
+          const oppSecret = oppId ? d.countrySecrets?.[oppId] : null;
+          const st = d.countryState?.[pid] || { guessed: [], errors: 0 };
+          return {
+            id: pid,
+            name: room.players[pid]?.name || 'Joueur',
+            errors: st.errors,
+            maxErrors: d.maxErrors || 7,
+            maskedTarget: oppSecret ? oppSecret.norm.split('').map((ch) => (st.guessed.includes(ch) ? ch : null)) : []
+          };
+        });
+        return { ...base, turnPlayerId: d.turnPlayerId || null, spectatorSides: sides };
+      }
+      const progress = d.participantIds.map((pid) => {
+        const ans = d.answers[pid] || {};
+        const filled = d.categories.filter((cid) => normalizeWord(ans[cid]).startsWith(d.letter)).length;
+        return { id: pid, name: room.players[pid]?.name || 'Joueur', avatar: room.players[pid]?.avatar || '🎓', filled, total: d.categories.length };
+      });
+      return { ...base, progress };
+    });
+
   return {
     roomCode: room.code,
     aiEnabled: Boolean(GEMINI_API_KEY),
@@ -753,6 +808,8 @@ function buildRoomState(room, playerId) {
     me,
     players,
     activeDuel,
+    liveDuels,
+    activity: (room.activity || []).slice(0, 12),
     pendingChallenges,
     duelsHistory: completedDuels
   };
@@ -960,6 +1017,19 @@ async function handleApi(req, res, urlObj) {
     return sendJson(res, 200, { ok: true });
   }
 
+  // Quick Reaction broadcast (Bien joué, Chaud !, Revanche !, Incroyable)
+  if (pathname === '/api/reaction') {
+    const allowed = ['Bien joué !', 'Chaud !', 'Revanche !', 'Incroyable !'];
+    const label = allowed.includes(body.label) ? body.label : 'Bien joué !';
+    broadcast(room.code, {
+      type: 'REACTION',
+      fromId: playerId,
+      fromName: player.name,
+      label
+    });
+    return sendJson(res, 200, { ok: true });
+  }
+
   // Buy a power-up with earned credits
   if (pathname === '/api/powerup/buy') {
     const item = POWERUP_CATALOG[body.type];
@@ -1134,6 +1204,8 @@ async function handleApi(req, res, urlObj) {
     };
 
     room.duels.push(duel);
+    const targetNames = targets.map((id) => room.players[id]?.name).filter(Boolean).join(', ');
+    addActivity(room, 'challenge', `${player.name} défie ${targetNames} (${mode === 'country' ? 'Duel Pays' : 'Petit Bac'})`);
     saveStore();
     broadcast(room.code, { type: 'CHALLENGE', mode, duelId: duel.id, challengerName: player.name, targetIds: targets });
     sendPushToPlayers(targets, {
@@ -1206,6 +1278,7 @@ async function handleApi(req, res, urlObj) {
       duel.status = 'review';
       duel.countryWinnerId = playerId;
       duel.countryEndReason = 'solved';
+      addActivity(room, 'win', `${player.name} remporte le Duel Pays #${duel.number} (${oppSecret.display})`);
       saveStore();
       broadcast(room.code, { type: 'DUEL_REVIEW', duelId: duel.id, participantIds: duel.participantIds });
       sendPushToPlayers([oppId], {
@@ -1217,6 +1290,7 @@ async function handleApi(req, res, urlObj) {
       duel.status = 'review';
       duel.countryWinnerId = oppId;
       duel.countryEndReason = 'max_errors';
+      addActivity(room, 'win', `${room.players[oppId]?.name || 'Adversaire'} remporte le Duel Pays #${duel.number} (7 erreurs)`);
       saveStore();
       broadcast(room.code, { type: 'DUEL_REVIEW', duelId: duel.id, participantIds: duel.participantIds });
       sendPushToPlayers([oppId], {
@@ -1228,6 +1302,11 @@ async function handleApi(req, res, urlObj) {
       duel.turnPlayerId = oppId;
       saveStore();
       broadcast(room.code, { type: 'STATE' });
+      sendPushToPlayers([oppId], {
+        title: `À ton tour — Duel Pays #${duel.number}`,
+        body: `${player.name} a joué "${letter}" (${hit ? 'trouvée' : 'ratée'}). Propose une lettre !`,
+        url: `/?room=${encodeURIComponent(room.code)}`
+      });
     }
     return sendJson(res, 200, { hit, state: buildRoomState(room, playerId) });
   }

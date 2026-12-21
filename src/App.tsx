@@ -182,6 +182,9 @@ export const App: React.FC = () => {
           setTab('play');
           SFX.win();
           await refreshState();
+        } else if (msg.type === 'REACTION') {
+          if (msg.fromId !== myId) SFX.tick();
+          toast(`${msg.fromName} : ${msg.label}`);
         } else if (msg.type === 'PROGRESS' || msg.type === 'STATE' || msg.type === 'PRESENCE') {
           await refreshState();
         }
