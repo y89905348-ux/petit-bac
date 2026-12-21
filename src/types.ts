@@ -9,6 +9,7 @@ export interface BadgeDetail {
   id: string;
   name: string;
   desc: string;
+  tier?: 'commun' | 'rare' | 'epique' | 'legendaire';
   unlocked: boolean;
   progress: number;
   target: number;

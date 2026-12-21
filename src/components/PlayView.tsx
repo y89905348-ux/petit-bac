@@ -19,14 +19,8 @@ import {
   Wand2,
   Timer,
   Coins,
-  Flame,
-  Award,
-  Lock,
-  BookOpen,
-  Crown,
   Radio,
   Eye,
-  Activity,
   MessageSquare
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -54,21 +48,6 @@ const TIMER_OPTS = [
   { v: 120, label: '2 min' },
   { v: 180, label: '3 min' }
 ];
-
-function PowerupIcon({ id, className }: { id: string; className?: string }) {
-  if (id === 'autofill') return <Wand2 className={className} />;
-  if (id === 'double') return <Zap className={className} />;
-  return <Timer className={className} />;
-}
-
-function BadgeIcon({ id, className }: { id: string; className?: string }) {
-  if (id === 'first_duel') return <Swords className={className} />;
-  if (id === 'winner') return <Trophy className={className} />;
-  if (id === 'flash') return <Zap className={className} />;
-  if (id === 'streak3') return <Flame className={className} />;
-  if (id === 'lexicon') return <BookOpen className={className} />;
-  return <Crown className={className} />;
-}
 
 export const PlayView: React.FC<PlayViewProps> = ({
   state,
@@ -577,13 +556,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
     );
   }
 
-  // --- MODE 3: GAME DASHBOARD LOBBY ---
+  // --- MODE 3: STREAMLINED ACTION LOBBY ---
   const others = state.players.filter((p) => p.id !== me.id);
   const onlineCount = others.filter((p) => p.online).length;
-  const xpPct = Math.min(100, Math.round((me.xp / Math.max(1, me.nextLevelXp)) * 100));
-  const catalog = state.powerupCatalog || [];
-  const inv = me.inventory || { autofill: 0, double: 0, extra_time: 0 };
-  const unlockedBadgesCount = (me.badgeDetails || []).filter((b) => b.unlocked).length;
 
   const toggleTarget = (id: string) => {
     if (duelMode === 'country') {
@@ -612,15 +587,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
     catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
   };
 
-  const buyPowerup = async (type: 'autofill' | 'double' | 'extra_time') => {
-    try {
-      const data = await apiPost('/api/powerup/buy', session, { type });
-      SFX.land();
-      onStateChange(data.state);
-      toast.success('Bonus ajouté à ton inventaire');
-    } catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
-  };
-
   const updateSettings = async (payload: Record<string, unknown>) => {
     try { onStateChange((await apiPost('/api/settings', session, payload)).state); }
     catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
@@ -639,79 +605,33 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
-      {/* ANIMATED GAME HERO BOX */}
-      <div className="relative overflow-hidden rounded-2xl border border-indigo-500/30 bg-gradient-to-br from-indigo-950/70 via-surface-900 to-surface-950 p-4 shadow-xl">
-        {/* Subtle floating animated letters in background */}
+      {/* Compact Animated Profile Strip */}
+      <div className="relative overflow-hidden rounded-2xl border border-indigo-500/25 bg-gradient-to-r from-indigo-950/60 via-surface-900 to-surface-900 px-4 py-3">
         <motion.span
-          animate={{ y: [0, -8, 0], rotate: [-6, 4, -6] }}
-          transition={{ duration: 5, repeat: Infinity, ease: 'easeInOut' }}
-          className="pointer-events-none absolute -right-2 -top-3 select-none text-7xl font-black text-indigo-500/10"
+          animate={{ y: [0, -5, 0] }}
+          transition={{ duration: 4.5, repeat: Infinity, ease: 'easeInOut' }}
+          className="pointer-events-none absolute -right-1 -top-2 select-none text-5xl font-black text-indigo-500/10"
         >
           A
         </motion.span>
-        <motion.span
-          animate={{ y: [0, 7, 0], rotate: [8, -4, 8] }}
-          transition={{ duration: 6.2, repeat: Infinity, ease: 'easeInOut' }}
-          className="pointer-events-none absolute bottom-1 right-16 select-none text-5xl font-black text-violet-400/10"
-        >
-          Z
-        </motion.span>
-
         <div className="relative z-10 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <Avatar name={me.name} size="lg" online />
+            <Avatar name={me.name} size="md" online />
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold text-white">{me.name}</h2>
-                <span className="rounded-md bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-300">
+                <span className="text-sm font-bold text-white">{me.name}</span>
+                <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-bold text-indigo-300">
                   Niv. {me.level}
                 </span>
               </div>
-              <p className="text-xs font-medium text-zinc-400">{me.rankTitle}</p>
+              <div className="text-[11px] text-zinc-400">
+                {me.rankTitle} · {me.totalScore} pts
+              </div>
             </div>
           </div>
-          <div className="text-right">
-            <div className="text-lg font-black tabular-nums text-white">{me.totalScore}</div>
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Points</div>
-          </div>
-        </div>
-
-        {/* XP Progress Bar */}
-        <div className="relative z-10 mt-3.5">
-          <div className="mb-1 flex justify-between text-[11px] font-medium text-zinc-400">
-            <span>Progression Niveau {me.level + 1}</span>
-            <span className="tabular-nums text-indigo-300">{me.xp} / {me.nextLevelXp} XP</span>
-          </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-950/90">
-            <motion.div
-              initial={{ width: 0 }}
-              animate={{ width: `${xpPct}%` }}
-              transition={{ duration: 0.6, ease: 'easeOut' }}
-              className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-400"
-            />
-          </div>
-        </div>
-
-        {/* Quick 3-Stat Strip */}
-        <div className="relative z-10 mt-3.5 grid grid-cols-3 gap-2">
-          <div className="rounded-xl border border-zinc-800/80 bg-surface-950/70 px-2.5 py-2">
-            <div className="flex items-center gap-1 text-[10px] font-medium text-zinc-400">
-              <Trophy className="h-3 w-3 text-amber-400" /> Victoires
-            </div>
-            <div className="mt-0.5 text-sm font-bold tabular-nums text-white">{me.wins}</div>
-          </div>
-          <div className="rounded-xl border border-zinc-800/80 bg-surface-950/70 px-2.5 py-2">
-            <div className="flex items-center gap-1 text-[10px] font-medium text-zinc-400">
-              <Flame className="h-3 w-3 text-rose-400" /> Série
-            </div>
-            <div className="mt-0.5 text-sm font-bold tabular-nums text-white">{me.streak}</div>
-          </div>
-          <div className="rounded-xl border border-zinc-800/80 bg-surface-950/70 px-2.5 py-2">
-            <div className="flex items-center gap-1 text-[10px] font-medium text-zinc-400">
-              <Coins className="h-3 w-3 text-emerald-400" /> Crédits
-            </div>
-            <div className="mt-0.5 text-sm font-bold tabular-nums text-emerald-300">{me.credits}</div>
-          </div>
+          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-bold tabular-nums text-emerald-300">
+            <Coins className="h-3.5 w-3.5" /> {me.credits}
+          </span>
         </div>
       </div>
 
@@ -901,120 +821,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
           </>
         )}
       </div>
-
-      {/* BONUS & POUVOIRS (ARMURERIE) */}
-      <div className="rounded-2xl border border-zinc-800/90 bg-surface-900 p-4">
-        <div className="mb-3 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Zap className="h-4 w-4 text-indigo-400" />
-            <h3 className="text-sm font-semibold text-white">Bonus de duel</h3>
-          </div>
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
-            <Coins className="h-3 w-3" /> {me.credits}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2">
-          {catalog.map((item) => {
-            const count = inv[item.id] || 0;
-            const canAfford = me.credits >= item.cost;
-            return (
-              <div
-                key={item.id}
-                className="flex flex-col justify-between rounded-xl border border-zinc-800/80 bg-surface-950 p-2.5"
-              >
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-300">
-                      <PowerupIcon id={item.id} className="h-4 w-4" />
-                    </span>
-                    <span className="rounded-md bg-zinc-800 px-1.5 py-0.5 text-[10px] font-bold text-zinc-200">
-                      ×{count}
-                    </span>
-                  </div>
-                  <div className="mt-2 text-xs font-semibold text-zinc-100">{item.name}</div>
-                  <p className="mt-0.5 text-[10px] leading-snug text-zinc-500">{item.desc}</p>
-                </div>
-                <button
-                  type="button"
-                  disabled={!canAfford}
-                  onClick={() => buyPowerup(item.id)}
-                  className="mt-2.5 w-full rounded-lg border border-zinc-700 bg-surface-900 py-1.5 text-[11px] font-semibold text-zinc-200 transition hover:border-indigo-500 hover:text-white disabled:opacity-35"
-                >
-                  {item.cost} crédits
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* BADGES & TROPHÉES DÉBLOCABLES */}
-      <div className="rounded-2xl border border-zinc-800/90 bg-surface-900 p-4">
-        <div className="mb-3 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Award className="h-4 w-4 text-amber-400" />
-            <h3 className="text-sm font-semibold text-white">Badges & Trophées</h3>
-          </div>
-          <span className="text-xs font-medium text-zinc-400">
-            {unlockedBadgesCount}/{me.badgeDetails?.length || 6} débloqués
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
-          {(me.badgeDetails || []).map((b) => {
-            const bpct = Math.round((b.progress / Math.max(1, b.target)) * 100);
-            return (
-              <div
-                key={b.id}
-                className={`rounded-xl border p-2.5 transition ${
-                  b.unlocked
-                    ? 'border-indigo-500/40 bg-indigo-500/10'
-                    : 'border-zinc-800/70 bg-surface-950/70 opacity-75'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span
-                    className={`flex h-7 w-7 items-center justify-center rounded-lg ${
-                      b.unlocked ? 'bg-indigo-500 text-white' : 'bg-zinc-800 text-zinc-500'
-                    }`}
-                  >
-                    {b.unlocked ? <BadgeIcon id={b.id} className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-                  </span>
-                  <span className="text-[10px] font-semibold tabular-nums text-zinc-400">
-                    {b.progress}/{b.target}
-                  </span>
-                </div>
-                <div className="mt-2 text-xs font-semibold text-zinc-100">{b.name}</div>
-                <div className="text-[10px] text-zinc-500">{b.desc}</div>
-                <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-zinc-800">
-                  <div
-                    className={`h-full rounded-full ${b.unlocked ? 'bg-emerald-400' : 'bg-indigo-500/60'}`}
-                    style={{ width: `${bpct}%` }}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* LIVE ACTIVITY FEED */}
-      {(state.activity || []).length > 0 && (
-        <div className="rounded-2xl border border-zinc-800/90 bg-surface-900 p-4">
-          <div className="mb-2.5 flex items-center gap-2">
-            <Activity className="h-4 w-4 text-indigo-400" />
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Activité du salon</h3>
-          </div>
-          <div className="space-y-1.5">
-            {state.activity!.slice(0, 6).map((ev) => (
-              <div key={ev.id} className="flex items-center justify-between text-xs text-zinc-300">
-                <span className="truncate">{ev.text}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* SPECTATOR MODAL */}
       {(() => {

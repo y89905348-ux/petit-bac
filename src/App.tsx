@@ -4,7 +4,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   Swords,
   Trophy,
-  History,
+  ShoppingBag,
+  Award,
   Bell,
   Volume2,
   VolumeX,
@@ -17,20 +18,19 @@ import {
 } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { PlayView } from './components/PlayView';
+import { ShopView } from './components/ShopView';
+import { TrophiesView } from './components/TrophiesView';
 import { RankingView } from './components/RankingView';
-import { DuelsView } from './components/DuelsView';
 import { Avatar } from './components/Avatar';
 import { apiGetState, apiPost, loadSession, saveSession } from './lib/api';
 import { isSoundEnabled, SFX, toggleSound, vibrate } from './lib/sound';
 import type { RoomState, SessionData } from './types';
 
-function urlBase64ToUint8Array(base64String: string): Uint8Array {
-  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
-  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
-  const raw = window.atob(base64);
-  const out = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
-  return out;
+interface InAppNotif {
+  id: string;
+  title: string;
+  body: string;
+  time: string;
 }
 
 interface BeforeInstallPromptEvent extends Event {
@@ -41,14 +41,21 @@ interface BeforeInstallPromptEvent extends Event {
 export const App: React.FC = () => {
   const [session, setSession] = useState<SessionData>(() => loadSession());
   const [state, setState] = useState<RoomState | null>(null);
-  const [tab, setTab] = useState<'play' | 'ranking' | 'duels'>('play');
+  const [tab, setTab] = useState<'play' | 'shop' | 'trophies' | 'ranking'>('play');
   const [reviewDuelId, setReviewDuelId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState<InAppNotif[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
-  const [notifPerm, setNotifPerm] = useState<NotificationPermission>(
-    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'denied'
-  );
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
+  const pushInAppNotif = useCallback((title: string, body: string) => {
+    const now = new Date();
+    const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    setNotifications((prev) => [{ id: String(Date.now() + Math.random()), title, body, time }, ...prev].slice(0, 25));
+    setUnreadCount((c) => c + 1);
+  }, []);
 
   // Overlays (Roulette / STOP)
   const [roulette, setRoulette] = useState<{ letter: string; number: number; landed: boolean } | null>(null);
@@ -145,13 +152,11 @@ export const App: React.FC = () => {
         if (msg.type === 'CHALLENGE' && msg.targetIds?.includes(myId)) {
           SFX.challenge();
           vibrate([120, 60, 120]);
-          toast(`${msg.challengerName} te défie en duel`);
-          if ('Notification' in window && Notification.permission === 'granted') {
-            new Notification('Nouveau Duel Petit Bac', {
-              body: `${msg.challengerName} te défie en ligne`,
-              icon: '/icons/icon-192.png'
-            });
-          }
+          const modeLbl = msg.mode === 'country' ? 'Duel Pays' : 'Petit Bac';
+          toast(`${msg.challengerName} te défie en ${modeLbl}`, {
+            action: { label: 'Voir', onClick: () => setTab('play') }
+          });
+          pushInAppNotif(`Défi ${modeLbl}`, `${msg.challengerName} t'invite à un duel`);
           await refreshState();
         } else if (msg.type === 'DUEL_START' && msg.participantIds?.includes(myId)) {
           autoSubmittedRef.current = null;
@@ -161,12 +166,22 @@ export const App: React.FC = () => {
           if (msg.mode !== 'country' && msg.letter) {
             runRoulette(msg.letter, msg.number);
           }
+          pushInAppNotif(`Duel #${msg.number} lancé`, msg.mode === 'country' ? 'Choisis ton pays secret' : `Lettre tirée : ${msg.letter}`);
+          await refreshState();
+        } else if (msg.type === 'COUNTRY_TURN') {
+          if (msg.nextPlayerId === myId) {
+            SFX.tick();
+            vibrate(80);
+            toast(`À ton tour ! ${msg.fromName} a joué "${msg.letter}" (${msg.hit ? 'trouvée' : 'ratée'})`);
+            pushInAppNotif('À ton tour (Duel Pays)', `${msg.fromName} a proposé "${msg.letter}"`);
+          }
           await refreshState();
         } else if (msg.type === 'DUEL_STOP' && msg.participantIds?.includes(myId)) {
           SFX.stop();
           vibrate([200, 80, 200]);
           setTab('play');
           setStopOverlay(msg.stoppedByName || 'Un joueur');
+          pushInAppNotif('STOP déclenché', `${msg.stoppedByName || 'Un joueur'} a terminé la manche`);
           if (msg.stoppedById !== myId) {
             await triggerAutoSubmit(msg.duelId);
           }
@@ -181,10 +196,12 @@ export const App: React.FC = () => {
           setReviewDuelId(msg.duelId);
           setTab('play');
           SFX.win();
+          pushInAppNotif('Duel terminé', 'Les résultats et points sont disponibles');
           await refreshState();
         } else if (msg.type === 'REACTION') {
           if (msg.fromId !== myId) SFX.tick();
           toast(`${msg.fromName} : ${msg.label}`);
+          pushInAppNotif('Réaction', `${msg.fromName} : ${msg.label}`);
         } else if (msg.type === 'PROGRESS' || msg.type === 'STATE' || msg.type === 'PRESENCE') {
           await refreshState();
         }
@@ -192,7 +209,7 @@ export const App: React.FC = () => {
     };
 
     return () => es.close();
-  }, [session.token, session.room, refreshState, runRoulette, triggerAutoSubmit]);
+  }, [session.token, session.room, refreshState, runRoulette, triggerAutoSubmit, pushInAppNotif]);
 
   const handleAuthenticated = (nextSession: SessionData, nextState: RoomState) => {
     saveSession(nextSession);
@@ -241,48 +258,9 @@ export const App: React.FC = () => {
     }
   };
 
-  const subscribeWebPush = useCallback(async (sess: SessionData) => {
-    if (!sess.token || !('serviceWorker' in navigator) || !('PushManager' in window)) return false;
-    try {
-      const reg = await navigator.serviceWorker.ready;
-      const keyRes = await fetch('/api/push/vapid-public-key');
-      const { publicKey } = await keyRes.json();
-      if (!publicKey) return false;
-
-      let sub = await reg.pushManager.getSubscription();
-      if (!sub) {
-        sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(publicKey) as unknown as BufferSource
-        });
-      }
-      await apiPost('/api/push/subscribe', sess, { subscription: sub.toJSON() });
-      return true;
-    } catch {
-      return false;
-    }
-  }, []);
-
-  // Auto-sync Web Push subscription when authenticated and already granted
-  useEffect(() => {
-    if (session.token && 'Notification' in window && Notification.permission === 'granted') {
-      subscribeWebPush(session);
-    }
-  }, [session.token, subscribeWebPush]);
-
-  const handleNotifToggle = async () => {
-    if (!('Notification' in window)) {
-      toast.error('Notifications non supportées sur ce navigateur');
-      return;
-    }
-    const perm = await Notification.requestPermission();
-    setNotifPerm(perm);
-    if (perm === 'granted') {
-      const ok = await subscribeWebPush(session);
-      toast.success(ok ? 'Notifications Push activées (même appli fermée)' : 'Notifications activées');
-    } else {
-      toast('Notifications refusées');
-    }
+  const handleOpenNotifs = () => {
+    setNotifOpen(true);
+    setUnreadCount(0);
   };
 
   const handleInstall = async () => {
@@ -331,18 +309,19 @@ export const App: React.FC = () => {
               <Download className="h-4 w-4" />
             </button>
           )}
-          {'Notification' in window && (
-            <button
-              type="button"
-              onClick={handleNotifToggle}
-              className={`flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 transition hover:bg-zinc-800 ${
-                notifPerm === 'granted' ? 'text-indigo-400' : 'text-zinc-500'
-              }`}
-              title="Notifications"
-            >
-              <Bell className="h-4 w-4" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={handleOpenNotifs}
+            className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
+            title="Notifications"
+          >
+            <Bell className="h-4 w-4" />
+            {unreadCount > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
+                {unreadCount > 9 ? '9+' : unreadCount}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             onClick={() => setSoundOn(toggleSound())}
@@ -384,24 +363,26 @@ export const App: React.FC = () => {
             liveAnswersRef={liveAnswersRef}
           />
         )}
+        {tab === 'shop' && <ShopView state={state} session={session} onStateChange={setState} />}
+        {tab === 'trophies' && <TrophiesView state={state} />}
         {tab === 'ranking' && <RankingView state={state} />}
-        {tab === 'duels' && <DuelsView state={state} />}
       </main>
 
-      {/* Clean 3-Tab Bottom Navigation (hidden while actively typing in a duel) */}
+      {/* Clean 4-Tab Bottom Navigation */}
       {!isPlaying && (
-        <nav className="fixed bottom-0 left-1/2 z-30 grid w-full max-w-lg -translate-x-1/2 grid-cols-3 border-t border-zinc-800/80 bg-surface-950/95 px-3 py-2 backdrop-blur-xl">
+        <nav className="fixed bottom-0 left-1/2 z-30 grid w-full max-w-lg -translate-x-1/2 grid-cols-4 border-t border-zinc-800/80 bg-surface-950/95 px-2 py-2 backdrop-blur-xl">
           {[
             { id: 'play', label: 'Jouer', Icon: Swords },
-            { id: 'ranking', label: 'Classement', Icon: Trophy },
-            { id: 'duels', label: 'Duels', Icon: History }
+            { id: 'shop', label: 'Boutique', Icon: ShoppingBag },
+            { id: 'trophies', label: 'Trophées', Icon: Award },
+            { id: 'ranking', label: 'Classement', Icon: Trophy }
           ].map(({ id, label, Icon }) => {
             const active = tab === id;
             return (
               <button
                 key={id}
                 type="button"
-                onClick={() => setTab(id as 'play' | 'ranking' | 'duels')}
+                onClick={() => setTab(id as 'play' | 'shop' | 'trophies' | 'ranking')}
                 className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold transition ${
                   active ? 'text-indigo-400' : 'text-zinc-500 hover:text-zinc-300'
                 }`}
@@ -412,6 +393,42 @@ export const App: React.FC = () => {
             );
           })}
         </nav>
+      )}
+
+      {/* In-App Notifications Drawer */}
+      {notifOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
+          <div className="absolute inset-0 bg-black/75 backdrop-blur-sm" onClick={() => setNotifOpen(false)} />
+          <div className="relative z-10 max-h-[75dvh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-zinc-800 bg-surface-900 p-5 sm:rounded-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-white">Notifications</h3>
+              <button
+                type="button"
+                onClick={() => setNotifOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {notifications.length === 0 ? (
+              <p className="mt-4 text-center text-xs text-zinc-500">
+                Aucune notification pour le moment. Les défis, tours de jeu et réactions apparaissent ici en direct.
+              </p>
+            ) : (
+              <div className="mt-3 divide-y divide-zinc-800/70">
+                {notifications.map((n) => (
+                  <div key={n.id} className="flex items-start justify-between gap-3 py-2.5">
+                    <div>
+                      <div className="text-xs font-semibold text-white">{n.title}</div>
+                      <div className="text-xs text-zinc-400">{n.body}</div>
+                    </div>
+                    <span className="shrink-0 text-[10px] text-zinc-500">{n.time}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Letter Roulette Overlay */}

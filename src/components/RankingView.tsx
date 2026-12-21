@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { Crown, Zap, BookOpen, Flame, Users } from 'lucide-react';
 import { Avatar } from './Avatar';
+import { DuelsView } from './DuelsView';
 import type { RoomState } from '../types';
 
 function renderBadgeIcon(badge: string) {
@@ -16,11 +17,37 @@ function cleanBadgeText(badge: string) {
 }
 
 export const RankingView: React.FC<{ state: RoomState }> = ({ state }) => {
+  const [subTab, setSubTab] = useState<'podium' | 'duels'>('podium');
   const top3 = state.players.slice(0, 3);
   const onlineCount = state.players.filter((p) => p.online).length;
 
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
+      <div className="grid grid-cols-2 gap-1 rounded-xl border border-zinc-800/80 bg-surface-900 p-1">
+        <button
+          type="button"
+          onClick={() => setSubTab('podium')}
+          className={`rounded-lg py-2 text-xs font-semibold transition ${
+            subTab === 'podium' ? 'bg-indigo-500 text-white' : 'text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          Podium & Membres
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('duels')}
+          className={`rounded-lg py-2 text-xs font-semibold transition ${
+            subTab === 'duels' ? 'bg-indigo-500 text-white' : 'text-zinc-400 hover:text-zinc-200'
+          }`}
+        >
+          Historique Duels ({state.duelsHistory.length})
+        </button>
+      </div>
+
+      {subTab === 'duels' ? (
+        <DuelsView state={state} />
+      ) : (
+        <>
       {/* Podium */}
       <div className="rounded-2xl border border-zinc-800/90 bg-gradient-to-b from-indigo-500/10 to-surface-900 p-5">
         <div className="flex items-center justify-between">
@@ -118,6 +145,8 @@ export const RankingView: React.FC<{ state: RoomState }> = ({ state }) => {
           ))}
         </div>
       </div>
+        </>
+      )}
     </motion.div>
   );
 };

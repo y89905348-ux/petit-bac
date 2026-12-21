@@ -459,12 +459,22 @@ function ensureAccountGameData(acc) {
 
 function buildPlayerBadges(s) {
   return [
-    { id: 'first_duel', name: 'Premier Sang', desc: 'Jouer 1 duel', unlocked: s.duelsPlayed >= 1, progress: Math.min(1, s.duelsPlayed), target: 1 },
-    { id: 'winner', name: 'Vainqueur', desc: 'Remporter 1 duel', unlocked: s.wins >= 1, progress: Math.min(1, s.wins), target: 1 },
-    { id: 'flash', name: 'Éclair', desc: 'Cliquer STOP 2 fois', unlocked: s.stops >= 2, progress: Math.min(2, s.stops), target: 2 },
-    { id: 'streak3', name: 'Inarrêtable', desc: 'Série de 3 victoires', unlocked: s.maxStreak >= 3, progress: Math.min(3, s.maxStreak), target: 3 },
-    { id: 'lexicon', name: 'Lexique d’Or', desc: '10 mots uniques (+20)', unlocked: s.uniques >= 10, progress: Math.min(10, s.uniques), target: 10 },
-    { id: 'legend', name: 'Légende', desc: 'Atteindre 500 points', unlocked: s.totalScore >= 500, progress: Math.min(500, s.totalScore), target: 500 }
+    { id: 'first_duel', name: 'Premier Sang', desc: 'Jouer ton 1er duel', tier: 'commun', unlocked: s.duelsPlayed >= 1, progress: Math.min(1, s.duelsPlayed), target: 1 },
+    { id: 'regular', name: 'Habitué', desc: 'Jouer 5 duels', tier: 'commun', unlocked: s.duelsPlayed >= 5, progress: Math.min(5, s.duelsPlayed), target: 5 },
+    { id: 'veteran', name: 'Vétéran', desc: 'Jouer 15 duels', tier: 'rare', unlocked: s.duelsPlayed >= 15, progress: Math.min(15, s.duelsPlayed), target: 15 },
+    { id: 'winner', name: 'Première Victoire', desc: 'Remporter 1 duel', tier: 'commun', unlocked: s.wins >= 1, progress: Math.min(1, s.wins), target: 1 },
+    { id: 'champion', name: 'Champion', desc: 'Remporter 5 duels', tier: 'rare', unlocked: s.wins >= 5, progress: Math.min(5, s.wins), target: 5 },
+    { id: 'dominator', name: 'Dominateur', desc: 'Remporter 15 duels', tier: 'epique', unlocked: s.wins >= 15, progress: Math.min(15, s.wins), target: 15 },
+    { id: 'streak2', name: 'Série Chaude', desc: '2 victoires d’affilée', tier: 'commun', unlocked: s.maxStreak >= 2, progress: Math.min(2, s.maxStreak), target: 2 },
+    { id: 'streak3', name: 'Inarrêtable', desc: '3 victoires d’affilée', tier: 'rare', unlocked: s.maxStreak >= 3, progress: Math.min(3, s.maxStreak), target: 3 },
+    { id: 'streak5', name: 'Invincible', desc: '5 victoires d’affilée', tier: 'legendaire', unlocked: s.maxStreak >= 5, progress: Math.min(5, s.maxStreak), target: 5 },
+    { id: 'flash', name: 'Éclair', desc: 'Déclencher STOP 2 fois', tier: 'commun', unlocked: s.stops >= 2, progress: Math.min(2, s.stops), target: 2 },
+    { id: 'supersonic', name: 'Supersonique', desc: 'Déclencher STOP 6 fois', tier: 'epique', unlocked: s.stops >= 6, progress: Math.min(6, s.stops), target: 6 },
+    { id: 'plume', name: 'Plume Originale', desc: '10 mots uniques (+20)', tier: 'commun', unlocked: s.uniques >= 10, progress: Math.min(10, s.uniques), target: 10 },
+    { id: 'lexicon', name: 'Lexique d’Or', desc: '30 mots uniques (+20)', tier: 'rare', unlocked: s.uniques >= 30, progress: Math.min(30, s.uniques), target: 30 },
+    { id: 'globetrotter', name: 'Globe-Trotteur', desc: 'Gagner 1 Duel Pays', tier: 'commun', unlocked: s.countryWins >= 1, progress: Math.min(1, s.countryWins), target: 1 },
+    { id: 'worldmaster', name: 'Maître du Monde', desc: 'Gagner 5 Duels Pays', tier: 'epique', unlocked: s.countryWins >= 5, progress: Math.min(5, s.countryWins), target: 5 },
+    { id: 'legend', name: 'Légende Vivante', desc: 'Atteindre 1 000 points', tier: 'legendaire', unlocked: s.totalScore >= 1000, progress: Math.min(1000, s.totalScore), target: 1000 }
   ];
 }
 
@@ -480,7 +490,7 @@ function computeLeaderboard(room) {
   const onlineSet = getOnlinePlayerIds(room.code);
   const stats = {};
   for (const pid of Object.keys(room.players)) {
-    stats[pid] = { totalScore: 0, wins: 0, duelsPlayed: 0, stops: 0, uniques: 0, streak: 0, maxStreak: 0 };
+    stats[pid] = { totalScore: 0, wins: 0, countryWins: 0, duelsPlayed: 0, stops: 0, uniques: 0, streak: 0, maxStreak: 0 };
   }
 
   for (const duel of room.duels) {
@@ -502,6 +512,7 @@ function computeLeaderboard(room) {
       if (!stats[pid]) continue;
       if (pid === bestPid && best > 0) {
         stats[pid].wins += 1;
+        if (duel.mode === 'country') stats[pid].countryWins += 1;
         stats[pid].streak += 1;
         if (stats[pid].streak > stats[pid].maxStreak) stats[pid].maxStreak = stats[pid].streak;
       } else {
@@ -1301,11 +1312,13 @@ async function handleApi(req, res, urlObj) {
     } else {
       duel.turnPlayerId = oppId;
       saveStore();
-      broadcast(room.code, { type: 'STATE' });
-      sendPushToPlayers([oppId], {
-        title: `À ton tour — Duel Pays #${duel.number}`,
-        body: `${player.name} a joué "${letter}" (${hit ? 'trouvée' : 'ratée'}). Propose une lettre !`,
-        url: `/?room=${encodeURIComponent(room.code)}`
+      broadcast(room.code, {
+        type: 'COUNTRY_TURN',
+        duelId: duel.id,
+        nextPlayerId: oppId,
+        fromName: player.name,
+        letter,
+        hit
       });
     }
     return sendJson(res, 200, { hit, state: buildRoomState(room, playerId) });
