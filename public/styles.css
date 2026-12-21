@@ -132,7 +132,7 @@ html, body {
   margin: 14px 0 6px;
 }
 
-input[type="text"] {
+input[type="text"], input[type="password"] {
   width: 100%;
   background: #0b1120;
   border: 1.5px solid rgba(148, 163, 184, 0.22);
@@ -144,7 +144,55 @@ input[type="text"] {
   font-family: inherit;
   transition: border-color 0.15s, background 0.15s;
 }
-input[type="text"]:focus { border-color: var(--primary); }
+input[type="text"]:focus, input[type="password"]:focus { border-color: var(--primary); }
+
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  background: #0b1120;
+  padding: 4px;
+  border-radius: 13px;
+  margin-bottom: 12px;
+}
+.auth-tab {
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 800;
+  padding: 9px 6px;
+  border-radius: 10px;
+  cursor: pointer;
+  font-family: inherit;
+}
+.auth-tab.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.auth-error {
+  background: var(--red-soft);
+  border: 1px solid rgba(244, 63, 94, 0.45);
+  color: #fda4af;
+  border-radius: 11px;
+  padding: 9px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+.pass-wrap { position: relative; }
+.pass-wrap input { padding-right: 44px; }
+.pass-eye {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: none;
+  border: none;
+  font-size: 16px;
+  cursor: pointer;
+  padding: 4px;
+}
 input[type="text"].valid { border-color: var(--green); background: rgba(16, 185, 129, 0.08); }
 input[type="text"].invalid { border-color: var(--red); background: rgba(244, 63, 94, 0.08); }
 

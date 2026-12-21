@@ -16,12 +16,48 @@ function loadStore() {
   try {
     if (fs.existsSync(STORE_PATH)) {
       const parsed = JSON.parse(fs.readFileSync(STORE_PATH, 'utf8'));
-      if (parsed && parsed.version === 5 && parsed.rooms) return parsed;
+      if (parsed && parsed.version === 5 && parsed.rooms) {
+        if (!parsed.accounts) parsed.accounts = {};
+        if (!parsed.sessions) parsed.sessions = {};
+        return parsed;
+      }
     }
   } catch (err) {
     console.error('Erreur chargement store.json:', err.message);
   }
-  return { version: 5, rooms: {} };
+  return { version: 5, accounts: {}, sessions: {}, rooms: {} };
+}
+
+function hashPassword(password, salt) {
+  return crypto.scryptSync(String(password), salt, 64).toString('hex');
+}
+
+function verifyPassword(password, salt, storedHash) {
+  const hashBuf = Buffer.from(hashPassword(password, salt), 'hex');
+  const storedBuf = Buffer.from(storedHash, 'hex');
+  if (hashBuf.length !== storedBuf.length) return false;
+  return crypto.timingSafeEqual(hashBuf, storedBuf);
+}
+
+function createSessionToken(accountId) {
+  const token = crypto.randomBytes(24).toString('hex');
+  store.sessions[token] = { accountId, createdAt: Date.now() };
+  return token;
+}
+
+function getAccountFromToken(token) {
+  if (!token) return null;
+  const sess = store.sessions?.[token];
+  if (!sess) return null;
+  return store.accounts?.[sess.accountId] || null;
+}
+
+function extractToken(req, urlObj, body) {
+  const auth = req.headers.authorization || '';
+  if (auth.startsWith('Bearer ')) return auth.slice(7).trim();
+  if (body && body.token) return String(body.token);
+  if (urlObj && urlObj.searchParams.get('token')) return urlObj.searchParams.get('token');
+  return null;
 }
 
 let store = loadStore();
@@ -561,7 +597,9 @@ async function handleApi(req, res, urlObj) {
 
   if (req.method === 'GET' && pathname === '/api/events') {
     const code = normalizeRoomCode(searchParams.get('room'));
-    const pid = searchParams.get('playerId') || null;
+    const token = extractToken(req, urlObj, null);
+    const acc = getAccountFromToken(token);
+    const pid = acc ? acc.id : null;
     res.writeHead(200, {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
@@ -588,7 +626,13 @@ async function handleApi(req, res, urlObj) {
 
   if (req.method === 'GET' && pathname === '/api/state') {
     const room = getOrCreateRoom(searchParams.get('room'));
-    return sendJson(res, 200, buildRoomState(room, searchParams.get('playerId') || null));
+    const token = extractToken(req, urlObj, null);
+    const acc = getAccountFromToken(token);
+    if (acc && !room.players[acc.id]) {
+      room.players[acc.id] = { id: acc.id, name: acc.name, avatar: acc.avatar, joinedAt: new Date().toISOString() };
+      saveStore();
+    }
+    return sendJson(res, 200, buildRoomState(room, acc ? acc.id : null));
   }
 
   if (req.method !== 'POST') return sendJson(res, 405, { error: 'Méthode non autorisée' });
@@ -596,34 +640,77 @@ async function handleApi(req, res, urlObj) {
   const body = await readJsonBody(req);
   const room = getOrCreateRoom(body.room);
 
-  if (pathname === '/api/join') {
+  // Register new account
+  if (pathname === '/api/auth/register') {
     const name = String(body.name || '').trim().slice(0, 24);
-    if (!name) return sendJson(res, 400, { error: 'Entre ton pseudo !' });
+    const password = String(body.password || '');
+    if (name.length < 2) return sendJson(res, 400, { error: 'Le pseudo doit faire au moins 2 caractères.' });
+    if (password.length < 4) return sendJson(res, 400, { error: 'Le mot de passe doit faire au moins 4 caractères.' });
+
+    const exists = Object.values(store.accounts).find((a) => a.name.toLowerCase() === name.toLowerCase());
+    if (exists) return sendJson(res, 409, { error: 'Ce pseudo existe déjà ! Connecte-toi plutôt.' });
+
     const avatar = AVATARS.includes(body.avatar) ? body.avatar : AVATARS[0];
-    let playerId = body.playerId && room.players[body.playerId] ? body.playerId : null;
+    const accountId = 'u_' + crypto.randomBytes(6).toString('hex');
+    const salt = crypto.randomBytes(16).toString('hex');
+    const passwordHash = hashPassword(password, salt);
 
-    if (!playerId) {
-      const existing = Object.values(room.players).find((p) => p.name.toLowerCase() === name.toLowerCase());
-      if (existing) {
-        playerId = existing.id;
-        existing.avatar = avatar;
-      } else {
-        playerId = 'p_' + crypto.randomBytes(6).toString('hex');
-        room.players[playerId] = { id: playerId, name, avatar, joinedAt: new Date().toISOString() };
-      }
-    } else {
-      room.players[playerId].name = name;
-      room.players[playerId].avatar = avatar;
-    }
+    store.accounts[accountId] = {
+      id: accountId,
+      name,
+      avatar,
+      salt,
+      passwordHash,
+      createdAt: new Date().toISOString()
+    };
 
+    room.players[accountId] = { id: accountId, name, avatar, joinedAt: new Date().toISOString() };
+    const token = createSessionToken(accountId);
     saveStore();
     broadcast(room.code, { type: 'STATE' });
-    return sendJson(res, 200, { playerId, state: buildRoomState(room, playerId) });
+    return sendJson(res, 200, { token, playerId: accountId, state: buildRoomState(room, accountId) });
   }
 
-  const playerId = body.playerId;
-  const player = playerId ? room.players[playerId] : null;
-  if (!player) return sendJson(res, 401, { error: 'Reconnecte-toi pour jouer.' });
+  // Login existing account
+  if (pathname === '/api/auth/login') {
+    const name = String(body.name || '').trim();
+    const password = String(body.password || '');
+    if (!name || !password) return sendJson(res, 400, { error: 'Entre ton pseudo et ton mot de passe.' });
+
+    const acc = Object.values(store.accounts).find((a) => a.name.toLowerCase() === name.toLowerCase());
+    if (!acc || !verifyPassword(password, acc.salt, acc.passwordHash)) {
+      return sendJson(res, 401, { error: 'Pseudo ou mot de passe incorrect.' });
+    }
+
+    if (!room.players[acc.id]) {
+      room.players[acc.id] = { id: acc.id, name: acc.name, avatar: acc.avatar, joinedAt: new Date().toISOString() };
+    }
+    const token = createSessionToken(acc.id);
+    saveStore();
+    broadcast(room.code, { type: 'STATE' });
+    return sendJson(res, 200, { token, playerId: acc.id, state: buildRoomState(room, acc.id) });
+  }
+
+  // Logout
+  if (pathname === '/api/auth/logout') {
+    const token = extractToken(req, urlObj, body);
+    if (token && store.sessions[token]) {
+      delete store.sessions[token];
+      saveStore();
+    }
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // Authenticate all gameplay endpoints via session token
+  const token = extractToken(req, urlObj, body);
+  const acc = getAccountFromToken(token);
+  if (!acc) return sendJson(res, 401, { error: 'Session expirée, reconnecte-toi.' });
+
+  const playerId = acc.id;
+  if (!room.players[playerId]) {
+    room.players[playerId] = { id: acc.id, name: acc.name, avatar: acc.avatar, joinedAt: new Date().toISOString() };
+  }
+  const player = room.players[playerId];
 
   // Update categories & timer
   if (pathname === '/api/settings') {

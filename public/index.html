@@ -11,33 +11,46 @@
   <link rel="apple-touch-icon" href="/icons/icon-192.png" />
   <title>Le Petit Bac 🎓</title>
   <link rel="manifest" href="/manifest.json" />
-  <link rel="stylesheet" href="/styles.css?v=10" />
+  <link rel="stylesheet" href="/styles.css?v=11" />
 </head>
 <body>
   <div id="confettiLayer" class="fx-layer" aria-hidden="true"></div>
   <div id="fxOverlay" class="fx-overlay hidden" aria-hidden="true"></div>
 
-  <!-- Onboarding -->
+  <!-- Auth Screen (Connexion / Inscription) -->
   <div id="onboarding" class="onboarding hidden">
     <div class="onboarding-card anim-pop">
-      <div class="badge-pill">🎓 LE PETIT BAC · ENTRE AMIS</div>
-      <h1>Prêt à jouer ?</h1>
-      <p class="subtitle">
-        Une lettre tirée au sort, des catégories à remplir, et dès que le premier appuie sur <strong>STOP !</strong>, toutes les copies sont remises automatiquement.
-      </p>
+      <div class="badge-pill">🎓 LE PETIT BAC · DUELS EN LIGNE</div>
+      <h1 id="authHeading">Connexion</h1>
+      <p class="subtitle">Connecte-toi pour retrouver tes points et défier tes amis en direct.</p>
 
-      <form id="joinForm">
-        <label class="field-label" for="joinName">Ton pseudo</label>
-        <input id="joinName" type="text" maxlength="24" placeholder="Ex : Landry, Sarah, Karim..." required autocomplete="nickname" />
+      <div class="auth-tabs" role="tablist">
+        <button type="button" id="tabLogin" class="auth-tab active" data-auth-mode="login">🔐 Connexion</button>
+        <button type="button" id="tabRegister" class="auth-tab" data-auth-mode="register">✨ Créer un compte</button>
+      </div>
 
-        <label class="field-label">Choisis ton avatar</label>
-        <div id="avatarPicker" class="avatar-grid"></div>
+      <div id="authError" class="auth-error hidden"></div>
 
-        <label class="field-label" for="joinRoom">Code du salon</label>
-        <input id="joinRoom" type="text" maxlength="16" placeholder="BAC2026" />
-        <p class="hint-text">Partage ce code ou le lien à tes amis pour rejoindre la même partie.</p>
+      <form id="authForm">
+        <label class="field-label" for="authName">Pseudo</label>
+        <input id="authName" type="text" maxlength="24" placeholder="Ex : Landry, Sarah, Karim..." required autocomplete="username" />
 
-        <button type="submit" class="btn btn-primary btn-lg">Entrer dans le salon</button>
+        <label class="field-label" for="authPassword">Mot de passe</label>
+        <div class="pass-wrap">
+          <input id="authPassword" type="password" minlength="4" maxlength="64" placeholder="••••••" required autocomplete="current-password" />
+          <button type="button" id="togglePassBtn" class="pass-eye" aria-label="Afficher le mot de passe">👁️</button>
+        </div>
+
+        <div id="registerExtras" class="hidden">
+          <label class="field-label">Choisis ton avatar</label>
+          <div id="avatarPicker" class="avatar-grid"></div>
+        </div>
+
+        <label class="field-label" for="authRoom">Code du salon</label>
+        <input id="authRoom" type="text" maxlength="16" placeholder="BAC2026" />
+        <p class="hint-text">Tous les amis avec le même code jouent dans le même salon.</p>
+
+        <button id="authSubmitBtn" type="submit" class="btn btn-primary btn-lg">🔐 Se connecter</button>
       </form>
     </div>
   </div>
@@ -97,7 +110,7 @@
       </div>
 
       <div class="section-block">
-        <button id="switchPlayerBtn" class="btn btn-secondary btn-full">👤 Changer de pseudo ou de salon</button>
+        <button id="switchPlayerBtn" class="btn btn-secondary btn-full">🚪 Se déconnecter</button>
       </div>
     </div>
   </div>
@@ -116,6 +129,6 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/app.js?v=10"></script>
+  <script src="/app.js?v=11"></script>
 </body>
 </html>

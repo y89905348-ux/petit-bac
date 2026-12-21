@@ -1,7 +1,8 @@
 (() => {
-  const STORAGE_KEY = 'petit_bac_v5';
+  const STORAGE_KEY = 'petit_bac_auth_v1';
   const SOUND_KEY = 'petit_bac_sound';
   let session = loadSession();
+  let authMode = 'login'; // 'login' | 'register'
   let soundEnabled = localStorage.getItem(SOUND_KEY) !== 'off';
   let audioCtx = null;
   let state = null;
@@ -87,12 +88,12 @@
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
       if (saved && saved.room) {
         if (urlRoom && urlRoom.toUpperCase() !== saved.room.toUpperCase()) {
-          return { room: urlRoom.toUpperCase(), playerId: null, name: saved.name || '', avatar: saved.avatar || '🎓' };
+          return { ...saved, room: urlRoom.toUpperCase() };
         }
         return saved;
       }
     } catch {}
-    return { room: (urlRoom || 'BAC2026').toUpperCase(), playerId: null, name: '', avatar: '🎓' };
+    return { room: (urlRoom || 'BAC2026').toUpperCase(), token: null, playerId: null, name: '', avatar: '🎓' };
   }
 
   function saveSession() { localStorage.setItem(STORAGE_KEY, JSON.stringify(session)); }
@@ -198,17 +199,21 @@
   // ====== API & SSE ======
 
   async function apiGet(path) {
-    const res = await fetch(path);
+    const headers = {};
+    if (session.token) headers.Authorization = `Bearer ${session.token}`;
+    const res = await fetch(path, { headers });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Erreur réseau');
     return data;
   }
 
   async function apiPost(path, payload = {}) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (session.token) headers.Authorization = `Bearer ${session.token}`;
     const res = await fetch(path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ room: session.room, playerId: session.playerId, ...payload })
+      headers,
+      body: JSON.stringify({ room: session.room, token: session.token, ...payload })
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || 'Erreur serveur');
@@ -233,8 +238,8 @@
 
   function connectSSE() {
     if (eventSource) { eventSource.close(); eventSource = null; }
-    if (!session.room || !session.playerId) return;
-    const url = `/api/events?room=${encodeURIComponent(session.room)}&playerId=${encodeURIComponent(session.playerId)}`;
+    if (!session.room || !session.token) return;
+    const url = `/api/events?room=${encodeURIComponent(session.room)}&token=${encodeURIComponent(session.token)}`;
     eventSource = new EventSource(url);
 
     eventSource.onmessage = async (ev) => {
@@ -277,17 +282,20 @@
 
   async function refreshProgressOnly() {
     if (!state?.activeDuel || state.activeDuel.status !== 'playing') return;
-    const q = new URLSearchParams({ room: session.room, playerId: session.playerId });
+    const q = new URLSearchParams({ room: session.room });
     state = await apiGet(`/api/state?${q.toString()}`);
     updateLiveProgressUI();
   }
 
   async function refreshState(forceRender = false) {
     const q = new URLSearchParams({ room: session.room });
-    if (session.playerId) q.set('playerId', session.playerId);
     state = await apiGet(`/api/state?${q.toString()}`);
 
-    if (!state.me && session.playerId) { session.playerId = null; saveSession(); }
+    if (!state.me && session.token) {
+      session.token = null;
+      session.playerId = null;
+      saveSession();
+    }
 
     if (state.activeDuel && state.activeDuel.status === 'stopping' && state.me && state.activeDuel.stoppedById !== state.me.id) {
       showStopOverlay(state.activeDuel.stoppedByName || 'Un joueur');
@@ -301,6 +309,17 @@
 
   // ====== SHELL ======
 
+  function updateAuthModeUI() {
+    const isReg = authMode === 'register';
+    document.getElementById('tabLogin').classList.toggle('active', !isReg);
+    document.getElementById('tabRegister').classList.toggle('active', isReg);
+    document.getElementById('authHeading').textContent = isReg ? 'Créer un compte' : 'Connexion';
+    document.getElementById('registerExtras').classList.toggle('hidden', !isReg);
+    document.getElementById('authSubmitBtn').textContent = isReg ? '✨ Créer mon compte' : '🔐 Se connecter';
+    document.getElementById('authPassword').autocomplete = isReg ? 'new-password' : 'current-password';
+    document.getElementById('authError').classList.add('hidden');
+  }
+
   function renderOnboarding() {
     const onb = document.getElementById('onboarding');
     const shell = document.getElementById('appShell');
@@ -312,8 +331,8 @@
     onb.classList.remove('hidden');
     shell.classList.add('hidden');
 
-    const nameIn = document.getElementById('joinName');
-    const roomIn = document.getElementById('joinRoom');
+    const nameIn = document.getElementById('authName');
+    const roomIn = document.getElementById('authRoom');
     if (!nameIn.value && session.name) nameIn.value = session.name;
     if (!roomIn.value) roomIn.value = session.room || 'BAC2026';
 
@@ -329,6 +348,7 @@
         btn.classList.add('selected');
       });
     });
+    updateAuthModeUI();
   }
 
   function renderHeaderAndNav() {
@@ -995,24 +1015,47 @@
     showToast(soundEnabled ? '🔊 Sons activés' : '🔇 Sons coupés');
   });
 
-  document.getElementById('joinForm').addEventListener('submit', async (e) => {
+  document.querySelectorAll('[data-auth-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      authMode = btn.dataset.authMode;
+      updateAuthModeUI();
+    });
+  });
+
+  document.getElementById('togglePassBtn').addEventListener('click', () => {
+    const inp = document.getElementById('authPassword');
+    inp.type = inp.type === 'password' ? 'text' : 'password';
+  });
+
+  document.getElementById('authForm').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const name = document.getElementById('joinName').value.trim();
-    const room = (document.getElementById('joinRoom').value.trim() || 'BAC2026').toUpperCase();
-    if (!name) return;
+    const errEl = document.getElementById('authError');
+    errEl.classList.add('hidden');
+
+    const name = document.getElementById('authName').value.trim();
+    const password = document.getElementById('authPassword').value;
+    const room = (document.getElementById('authRoom').value.trim() || 'BAC2026').toUpperCase();
+    if (!name || !password) return;
+
     try {
+      const endpoint = authMode === 'register' ? '/api/auth/register' : '/api/auth/login';
+      const data = await apiPost(endpoint, { name, password, avatar: session.avatar, room });
       session.name = name;
       session.room = room;
-      const data = await apiPost('/api/join', { name, avatar: session.avatar, room });
+      session.token = data.token;
       session.playerId = data.playerId;
       saveSession();
       state = data.state;
+      document.getElementById('authPassword').value = '';
       renderedViewKey = '';
       window.history.replaceState({}, '', `${window.location.pathname}?room=${encodeURIComponent(state.roomCode)}`);
       connectSSE();
-      showToast(`🎓 Bienvenue ${name} !`);
+      showToast(authMode === 'register' ? `🎉 Compte créé ! Bienvenue ${name}` : `🔐 Bon retour ${name} !`);
       renderAll();
-    } catch (err) { showToast(err.message); }
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove('hidden');
+    }
   });
 
   document.getElementById('shareBtn').addEventListener('click', async () => {
@@ -1028,12 +1071,16 @@
     document.getElementById('duelModal').classList.add('hidden');
   }));
 
-  document.getElementById('switchPlayerBtn').addEventListener('click', () => {
+  document.getElementById('switchPlayerBtn').addEventListener('click', async () => {
     document.getElementById('settingsModal').classList.add('hidden');
+    try { await apiPost('/api/auth/logout'); } catch {}
     if (eventSource) { eventSource.close(); eventSource = null; }
+    session.token = null;
     session.playerId = null;
     saveSession();
+    state = null;
     renderedViewKey = '';
+    showToast('🚪 Déconnecté');
     renderOnboarding();
   });
 
@@ -1109,5 +1156,5 @@
   updateNotifBtn();
   updatePwaInstallUI();
   updateSoundBtn();
-  refreshState(true).then(() => { if (session.playerId) connectSSE(); }).catch(() => renderOnboarding());
+  refreshState(true).then(() => { if (session.token) connectSSE(); }).catch(() => renderOnboarding());
 })();
