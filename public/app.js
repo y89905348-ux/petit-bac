@@ -52,6 +52,28 @@
     challenge: () => { playTone(440, 0.1, 'sine', 0.09, 0); playTone(660, 0.16, 'sine', 0.1, 0.1); }
   };
 
+  function vibrate(pattern) {
+    try { if (navigator.vibrate) navigator.vibrate(pattern); } catch {}
+  }
+
+  function sendLocalNotif(title, body) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    try {
+      if (navigator.serviceWorker?.controller) {
+        navigator.serviceWorker.ready.then((reg) => reg.showNotification(title, { body, icon: '/icons/icon-192.png', badge: '/icons/icon-192.png' })).catch(() => {});
+      } else {
+        new Notification(title, { body, icon: '/icons/icon-192.png' });
+      }
+    } catch {}
+  }
+
+  function updateNotifBtn() {
+    const btn = document.getElementById('notifBtn');
+    if (!btn) return;
+    if (!('Notification' in window)) { btn.classList.add('hidden'); return; }
+    btn.style.opacity = Notification.permission === 'granted' ? '1' : '0.55';
+  }
+
   function updateSoundBtn() {
     const btn = document.getElementById('soundBtn');
     if (btn) btn.textContent = soundEnabled ? '🔊' : '🔇';
@@ -220,16 +242,21 @@
         const msg = JSON.parse(ev.data);
         if (msg.type === 'CHALLENGE' && msg.targetIds?.includes(session.playerId)) {
           SFX.challenge();
+          vibrate([120, 60, 120]);
+          sendLocalNotif('⚔️ Nouveau Duel Petit Bac !', `${msg.challengerName} te défie en ligne !`);
           showToast(`⚔️ ${msg.challengerName} te défie en Duel !`);
           await refreshState(true);
         } else if (msg.type === 'DUEL_START' && msg.participantIds?.includes(session.playerId)) {
           autoSubmittedDuelId = null;
           showingReviewDuelId = null;
           activeTab = 'play';
+          vibrate(100);
           showLetterRoulette(msg.letter, msg.number);
           await refreshState(true);
         } else if (msg.type === 'DUEL_STOP' && msg.participantIds?.includes(session.playerId)) {
           activeTab = 'play';
+          vibrate([200, 80, 200]);
+          sendLocalNotif('🛑 STOP !', `${msg.stoppedByName || 'Un joueur'} a terminé la manche !`);
           showStopOverlay(msg.stoppedByName || 'Un joueur');
           if (msg.stoppedById !== session.playerId) await triggerAutoSubmit(msg.duelId);
         } else if (msg.type === 'DUEL_REVIEW' && msg.participantIds?.includes(session.playerId)) {
@@ -425,8 +452,17 @@
                 </div>
                 <div class="card-title">📋 Catégories du formulaire</div>
                 <div class="cat-grid">
-                  ${state.allCategories.map((c) => `<button class="cat-chip ${state.selectedCategories.includes(c.id) ? 'selected' : ''}" data-cat-toggle="${c.id}">${c.emoji} ${esc(c.label)}</button>`).join('')}
+                  ${state.allCategories
+                    .map((c) => {
+                      const isCustom = (state.customCategoryIds || []).includes(c.id);
+                      return `<button class="cat-chip ${state.selectedCategories.includes(c.id) ? 'selected' : ''}" data-cat-toggle="${c.id}">${c.emoji} ${esc(c.label)}${isCustom ? ' ✕' : ''}</button>`;
+                    })
+                    .join('')}
                 </div>
+                <form id="customCatForm" style="display:flex;gap:6px;margin-top:12px;">
+                  <input id="customCatInput" type="text" maxlength="32" placeholder="Ajouter une catégorie perso (ex: Série Netflix)" required />
+                  <button type="submit" class="btn btn-primary btn-sm">+ Ajouter</button>
+                </form>
               </div>`
             : ''
         }
@@ -482,6 +518,21 @@
       const next = state.selectedCategories.includes(cid) ? state.selectedCategories.filter((id) => id !== cid) : [...state.selectedCategories, cid];
       try { state = (await apiPost('/api/settings', { categories: next })).state; renderedViewKey = ''; renderAll(); } catch (err) { showToast(err.message); }
     }));
+
+    const customForm = document.getElementById('customCatForm');
+    if (customForm) {
+      customForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const label = document.getElementById('customCatInput').value.trim();
+        if (!label) return;
+        try {
+          state = (await apiPost('/api/categories/custom', { label })).state;
+          showToast(`✨ Catégorie « ${label} » ajoutée !`);
+          renderedViewKey = '';
+          renderAll();
+        } catch (err) { showToast(err.message); }
+      });
+    }
   }
 
   function updateLiveProgressUI() {
@@ -625,6 +676,7 @@
             const lbl =
               cell.status === 'unique' ? '+20'
               : cell.status === 'duplicate' ? '+10'
+              : cell.status === 'ai_rejected' ? '🤖 IA 0'
               : cell.status === 'auto_rejected' ? 'Auto 0'
               : cell.status === 'invalid' ? 'Refusé'
               : '0';
@@ -636,6 +688,7 @@
                   <div class="review-word ${!cell.valid ? 'strike' : ''}">
                     ${cell.raw ? esc(cell.raw) : '<em style="color:var(--muted);font-weight:400;">— vide —</em>'}
                   </div>
+                  ${cell.aiNote ? `<div style="font-size:11px;color:#fda4af;margin-top:2px;">🤖 ${esc(cell.aiNote)}</div>` : ''}
                 </div>
                 <div style="display:flex;align-items:center;gap:6px;">
                   <span class="pill ${pillClass}">${lbl}</span>
@@ -650,16 +703,17 @@
     main.innerHTML = `
       <div class="anim-enter">
         <div class="hero-card">
-          <span class="pill pill-gold">Duel #${duel.number} · Lettre ${duel.letter} · Corrigé par le système</span>
+          <span class="pill pill-gold">Duel #${duel.number} · Lettre ${duel.letter} ${duel.aiChecked ? '· 🤖 IA' : ''}</span>
           <div style="font-size:48px;margin:8px 0 4px;">${winner ? winner.avatar : '🏆'}</div>
           <h2 style="margin:0 0 4px;">${winner ? `${esc(winner.name)} gagne le duel !` : 'Duel terminé !'}</h2>
           <p class="hint-text" style="margin-bottom:14px;">
             ${duel.stoppedReason === 'timeout' ? '⏱️ Fin au chrono' : `🛑 STOP par ${esc(duel.stoppedByName)}`} · ${winner ? `${winner.score} pts` : ''}
           </p>
-          <div style="display:flex;gap:8px;">
-            <button id="backLobbyBtn" class="btn btn-primary" style="flex:1;">⚔️ Nouveau Duel</button>
+          <div style="display:flex;gap:8px;margin-bottom:8px;">
+            <button id="rematchBtn" class="btn btn-primary" style="flex:1;">🔁 Revanche directe</button>
             <button id="whatsappShareBtn" class="btn btn-whatsapp">📲 Partager</button>
           </div>
+          <button id="backLobbyBtn" class="btn btn-secondary btn-sm btn-full">⚔️ Choisir d’autres adversaires</button>
         </div>
 
         <div class="card">
@@ -694,6 +748,18 @@
         }
       </div>
     `;
+
+    document.getElementById('rematchBtn').addEventListener('click', async () => {
+      const oppIds = duel.participantIds.filter((id) => id !== state.me.id);
+      if (!oppIds.length) { showingReviewDuelId = null; renderedViewKey = ''; renderAll(); return; }
+      try {
+        state = (await apiPost('/api/duel/challenge', { targetIds: oppIds })).state;
+        showingReviewDuelId = null;
+        showToast('🔁 Revanche envoyée !');
+        renderedViewKey = '';
+        renderAll();
+      } catch (err) { showToast(err.message); }
+    });
 
     document.getElementById('backLobbyBtn').addEventListener('click', () => {
       showingReviewDuelId = null;
@@ -787,6 +853,7 @@
                     <div style="font-size:11.5px;color:var(--muted);">
                       <span class="${p.online ? 'dot-online' : 'dot-offline'}"></span>${p.online ? 'En ligne' : 'Hors ligne'} · ${p.wins} victoire${p.wins > 1 ? 's' : ''} · ${p.duelsPlayed} duel${p.duelsPlayed > 1 ? 's' : ''}
                     </div>
+                    ${p.badges?.length ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;">${p.badges.map((b) => `<span class="pill pill-gold" style="font-size:10px;padding:2px 6px;">${esc(b)}</span>`).join('')}</div>` : ''}
                   </div>
                 </div>
                 <strong style="color:var(--primary);font-size:15px;white-space:nowrap;">${p.totalScore} pts</strong>
@@ -1032,6 +1099,14 @@
   document.getElementById('installBtn')?.addEventListener('click', triggerPwaInstall);
   document.getElementById('modalInstallBtn')?.addEventListener('click', triggerPwaInstall);
 
+  document.getElementById('notifBtn')?.addEventListener('click', async () => {
+    if (!('Notification' in window)) return;
+    const perm = await Notification.requestPermission();
+    updateNotifBtn();
+    showToast(perm === 'granted' ? '🔔 Notifications activées !' : '🔕 Notifications refusées');
+  });
+
+  updateNotifBtn();
   updatePwaInstallUI();
   updateSoundBtn();
   refreshState(true).then(() => { if (session.playerId) connectSSE(); }).catch(() => renderOnboarding());

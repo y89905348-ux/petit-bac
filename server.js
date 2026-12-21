@@ -6,7 +6,9 @@ const { AVATARS, LETTERS, CATEGORIES } = require('./data/content');
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
-const STORE_PATH = path.join(__dirname, 'data', 'store.json');
+const DATA_DIR = process.env.DATA_DIR || (fs.existsSync('/data') ? '/data' : path.join(__dirname, 'data'));
+const STORE_PATH = path.join(DATA_DIR, 'store.json');
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
 
 // --- Store Persistence ---
 
@@ -26,6 +28,7 @@ let store = loadStore();
 
 function saveStore() {
   try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
     const tmp = STORE_PATH + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(store, null, 2), 'utf8');
     fs.renameSync(tmp, STORE_PATH);
@@ -35,8 +38,7 @@ function saveStore() {
 }
 
 // --- Real-Time SSE & Online Presence ---
-// sseClients: roomCode -> Set<{ res, playerId }>
-const sseClients = new Map();
+const sseClients = new Map(); // roomCode -> Set<{ res, playerId }>
 const duelTimers = new Map(); // duelId -> Timeout
 
 function getOnlinePlayerIds(roomCode) {
@@ -54,20 +56,13 @@ function broadcast(roomCode, eventObj) {
   if (!set || set.size === 0) return;
   const payload = `data: ${JSON.stringify(eventObj)}\n\n`;
   for (const client of set) {
-    try {
-      client.res.write(payload);
-    } catch {
-      set.delete(client);
-    }
+    try { client.res.write(payload); } catch { set.delete(client); }
   }
 }
 
 function clearDuelTimer(duelId) {
   const t = duelTimers.get(duelId);
-  if (t) {
-    clearTimeout(t);
-    duelTimers.delete(duelId);
-  }
+  if (t) { clearTimeout(t); duelTimers.delete(duelId); }
 }
 
 // --- Helpers ---
@@ -90,14 +85,18 @@ function normalizeWord(str) {
 function isPlausibleWord(norm) {
   const lettersOnly = norm.replace(/[^A-Z]/g, '');
   if (lettersOnly.length < 2) return false;
-  if (/([A-Z])\1{2,}/.test(lettersOnly)) return false; // ex: AAA, MMMM
-  if (lettersOnly.length >= 5 && !/[AEIOUY]/.test(lettersOnly)) return false; // charabia sans voyelle
+  if (/([A-Z])\1{2,}/.test(lettersOnly)) return false;
+  if (lettersOnly.length >= 5 && !/[AEIOUY]/.test(lettersOnly)) return false;
   return true;
 }
 
 function getCountdownInfo() {
   const target = Date.UTC(2027, 0, 1, 0, 0, 0);
   return { daysLeft: Math.max(0, Math.ceil((target - Date.now()) / 86400000)) };
+}
+
+function getRoomCategories(room) {
+  return [...CATEGORIES, ...(room.customCategories || [])];
 }
 
 function getOrCreateRoom(rawCode) {
@@ -107,14 +106,78 @@ function getOrCreateRoom(rawCode) {
       code,
       createdAt: new Date().toISOString(),
       players: {},
+      customCategories: [],
       selectedCategories: CATEGORIES.map((c) => c.id),
       roundDurationSec: 120,
       usedLetters: [],
-      duels: [] // all duels (pending, playing, stopping, review, declined)
+      duels: []
     };
     saveStore();
   }
+  if (!Array.isArray(store.rooms[code].customCategories)) {
+    store.rooms[code].customCategories = [];
+  }
   return store.rooms[code];
+}
+
+// --- Optional AI Word Verification (Gemini) ---
+
+async function runAiVerification(room, duel) {
+  if (!GEMINI_API_KEY) return;
+  const allCats = getRoomCategories(room);
+  const items = [];
+
+  for (const cid of duel.categories) {
+    const catObj = allCats.find((c) => c.id === cid);
+    if (!catObj) continue;
+    for (const pid of duel.participantIds) {
+      const raw = String(duel.answers[pid]?.[cid] || '').trim();
+      const norm = normalizeWord(raw);
+      if (norm && norm.startsWith(duel.letter) && isPlausibleWord(norm)) {
+        items.push({ key: `${pid}:${cid}`, category: catObj.label, word: raw });
+      }
+    }
+  }
+
+  if (items.length === 0) return;
+
+  const prompt = `Tu es l'arbitre du jeu français "Le Petit Bac" (lettre "${duel.letter}").
+Vérifie pour chaque entrée si le mot correspond réellement à la catégorie demandée (sois juste et tolérant sur les fautes d'orthographe mineures, refuse les hors-sujets évidents comme un fruit dans Animal).
+Réponds UNIQUEMENT en JSON valide de la forme :
+{"<key>":{"ok":true,"reason":""},"<key2>":{"ok":false,"reason":"Courte raison en français (max 6 mots)"}}
+
+Entrées :
+${JSON.stringify(items)}`;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4500);
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(GEMINI_API_KEY)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: 'application/json', temperature: 0.1 }
+        })
+      }
+    );
+    if (!res.ok) return;
+    const data = await res.json();
+    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!text) return;
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object') {
+      duel.aiVerdicts = parsed;
+      duel.aiChecked = true;
+    }
+  } catch (err) {
+    console.warn('Correction IA ignorée (fallback auto):', err.message);
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 // --- Automatic System Correction Engine ---
@@ -122,7 +185,8 @@ function getOrCreateRoom(rawCode) {
 function evaluateDuel(room, duel) {
   const catIds = duel.categories;
   const pIds = duel.participantIds;
-  const overrides = duel.overrides || {}; // { "pid:cid": 'valid' | 'invalid' }
+  const overrides = duel.overrides || {};
+  const aiVerdicts = duel.aiVerdicts || {};
 
   const wordCounts = {};
   const autoFlags = {};
@@ -134,9 +198,11 @@ function evaluateDuel(room, duel) {
       const norm = normalizeWord(raw);
       const key = `${pid}:${cid}`;
       const ov = overrides[key];
+      const ai = aiVerdicts[key];
 
       let valid = false;
       let autoReason = null;
+      let aiNote = '';
 
       if (!norm) {
         autoReason = 'empty';
@@ -148,20 +214,22 @@ function evaluateDuel(room, duel) {
         valid = true;
       } else if (!isPlausibleWord(norm)) {
         autoReason = 'auto_rejected';
+      } else if (ai && ai.ok === false) {
+        autoReason = 'ai_rejected';
+        aiNote = String(ai.reason || 'Hors catégorie').slice(0, 60);
       } else {
         valid = true;
       }
 
-      autoFlags[key] = { raw, norm, valid, autoReason };
-      if (valid) {
-        wordCounts[cid][norm] = (wordCounts[cid][norm] || 0) + 1;
-      }
+      autoFlags[key] = { raw, norm, valid, autoReason, aiNote };
+      if (valid) wordCounts[cid][norm] = (wordCounts[cid][norm] || 0) + 1;
     }
   }
 
   const perPlayer = {};
   for (const pid of pIds) {
     let total = 0;
+    let uniqueCount = 0;
     const details = {};
     for (const cid of catIds) {
       const key = `${pid}:${cid}`;
@@ -176,25 +244,22 @@ function evaluateDuel(room, duel) {
         } else {
           status = 'unique';
           points = 20;
+          uniqueCount += 1;
         }
       }
 
       total += points;
-      details[cid] = {
-        raw: f.raw,
-        status,
-        points,
-        valid: f.valid
-      };
+      details[cid] = { raw: f.raw, status, points, valid: f.valid, aiNote: f.aiNote };
     }
-    perPlayer[pid] = { total, details };
+    perPlayer[pid] = { total, uniqueCount, details };
   }
 
   return perPlayer;
 }
 
 function buildDuelSummary(room, duel) {
-  const cats = duel.categories.map((cid) => CATEGORIES.find((c) => c.id === cid)).filter(Boolean);
+  const allCats = getRoomCategories(room);
+  const cats = duel.categories.map((cid) => allCats.find((c) => c.id === cid)).filter(Boolean);
   const participants = duel.participantIds.map((pid) => ({
     id: pid,
     name: room.players[pid]?.name || 'Joueur',
@@ -214,8 +279,9 @@ function buildDuelSummary(room, duel) {
   return {
     id: duel.id,
     number: duel.number,
-    status: duel.status, // 'pending' | 'playing' | 'stopping' | 'review' | 'declined'
+    status: duel.status,
     letter: duel.letter,
+    aiChecked: Boolean(duel.aiChecked),
     challengerId: duel.challengerId,
     challengerName: room.players[duel.challengerId]?.name || 'Joueur',
     participantIds: duel.participantIds,
@@ -235,55 +301,74 @@ function buildDuelSummary(room, duel) {
 
 function computeLeaderboard(room) {
   const onlineSet = getOnlinePlayerIds(room.code);
-  const totals = {};
-  const wins = {};
-  const played = {};
-
+  const stats = {};
   for (const pid of Object.keys(room.players)) {
-    totals[pid] = 0;
-    wins[pid] = 0;
-    played[pid] = 0;
+    stats[pid] = { totalScore: 0, wins: 0, duelsPlayed: 0, stops: 0, uniques: 0, streak: 0 };
   }
 
   for (const duel of room.duels) {
     if (duel.status !== 'review') continue;
     const evalRes = evaluateDuel(room, duel);
+    if (duel.stoppedById && stats[duel.stoppedById]) stats[duel.stoppedById].stops += 1;
+
     let best = -1;
     let bestPid = null;
     for (const pid of duel.participantIds) {
-      if (totals[pid] === undefined) continue;
+      if (!stats[pid]) continue;
       const pts = evalRes[pid]?.total || 0;
-      totals[pid] += pts;
-      played[pid] += 1;
-      if (pts > best) {
-        best = pts;
-        bestPid = pid;
+      stats[pid].totalScore += pts;
+      stats[pid].duelsPlayed += 1;
+      stats[pid].uniques += evalRes[pid]?.uniqueCount || 0;
+      if (pts > best) { best = pts; bestPid = pid; }
+    }
+    for (const pid of duel.participantIds) {
+      if (!stats[pid]) continue;
+      if (pid === bestPid && best > 0) {
+        stats[pid].wins += 1;
+        stats[pid].streak += 1;
+      } else {
+        stats[pid].streak = 0;
       }
     }
-    if (bestPid && best > 0) wins[bestPid] += 1;
   }
 
-  return Object.values(room.players)
-    .map((p) => ({
-      id: p.id,
-      name: p.name,
-      avatar: p.avatar,
-      online: onlineSet.has(p.id),
-      totalScore: totals[p.id] || 0,
-      wins: wins[p.id] || 0,
-      duelsPlayed: played[p.id] || 0
-    }))
+  // Determine top badge holders
+  let topStopPid = null, maxStops = 0;
+  let topUniquePid = null, maxUniques = 2;
+  for (const [pid, s] of Object.entries(stats)) {
+    if (s.stops > maxStops) { maxStops = s.stops; topStopPid = pid; }
+    if (s.uniques > maxUniques) { maxUniques = s.uniques; topUniquePid = pid; }
+  }
+
+  const list = Object.values(room.players)
+    .map((p) => {
+      const s = stats[p.id];
+      const badges = [];
+      if (p.id === topStopPid) badges.push('⚡ Éclair');
+      if (p.id === topUniquePid) badges.push('📚 Dictionnaire');
+      if (s.streak >= 2) badges.push(`🔥 Série x${s.streak}`);
+      return {
+        id: p.id,
+        name: p.name,
+        avatar: p.avatar,
+        online: onlineSet.has(p.id),
+        totalScore: s.totalScore,
+        wins: s.wins,
+        duelsPlayed: s.duelsPlayed,
+        badges
+      };
+    })
     .sort((a, b) => b.totalScore - a.totalScore || b.wins - a.wins || a.name.localeCompare(b.name));
+
+  if (list[0] && list[0].totalScore > 0) list[0].badges.unshift('👑 Leader');
+  return list;
 }
 
 // --- Duel State Transitions ---
 
 function startDuelNow(room, duel) {
   let pool = LETTERS.filter((l) => !room.usedLetters.includes(l));
-  if (pool.length === 0) {
-    room.usedLetters = [];
-    pool = [...LETTERS];
-  }
+  if (pool.length === 0) { room.usedLetters = []; pool = [...LETTERS]; }
   const letter = pool[Math.floor(Math.random() * pool.length)];
   room.usedLetters.push(letter);
 
@@ -295,6 +380,8 @@ function startDuelNow(room, duel) {
   duel.answers = {};
   duel.submitted = {};
   duel.overrides = {};
+  duel.aiVerdicts = {};
+  duel.aiChecked = false;
 
   if (duel.endsAt) {
     const timer = setTimeout(() => triggerDuelTimeout(room, duel.id), duel.durationSec * 1000);
@@ -311,16 +398,26 @@ function startDuelNow(room, duel) {
   });
 }
 
-function finalizeDuelToReview(room, duel) {
+async function finalizeDuelToReview(room, duel) {
   clearDuelTimer(duel.id);
-  if (duel.status === 'review') return;
-  duel.status = 'review';
-  saveStore();
-  broadcast(room.code, {
-    type: 'DUEL_REVIEW',
-    duelId: duel.id,
-    participantIds: duel.participantIds
-  });
+  if (duel.status === 'review' || duel._finalizing) return;
+  duel._finalizing = true;
+  try {
+    await runAiVerification(room, duel);
+    duel.status = 'review';
+    delete duel._finalizing;
+    saveStore();
+    broadcast(room.code, {
+      type: 'DUEL_REVIEW',
+      duelId: duel.id,
+      participantIds: duel.participantIds
+    });
+  } catch {
+    duel.status = 'review';
+    delete duel._finalizing;
+    saveStore();
+    broadcast(room.code, { type: 'DUEL_REVIEW', duelId: duel.id, participantIds: duel.participantIds });
+  }
 }
 
 function triggerDuelTimeout(room, duelId) {
@@ -348,7 +445,6 @@ function triggerDuelTimeout(room, duelId) {
 // --- Build Client State ---
 
 function buildRoomState(room, playerId) {
-  // Check expired timers
   for (const d of room.duels) {
     if (d.status === 'playing' && d.endsAt && Date.now() >= d.endsAt) {
       triggerDuelTimeout(room, d.id);
@@ -358,7 +454,6 @@ function buildRoomState(room, playerId) {
   const players = computeLeaderboard(room);
   const me = playerId ? players.find((p) => p.id === playerId) || null : null;
 
-  // Active duel for this player (playing or stopping)
   const myActiveDuelRaw = playerId
     ? room.duels.find((d) => (d.status === 'playing' || d.status === 'stopping') && d.participantIds.includes(playerId))
     : null;
@@ -377,43 +472,32 @@ function buildRoomState(room, playerId) {
         total: myActiveDuelRaw.categories.length
       };
     });
-    activeDuel = {
-      ...sum,
-      myAnswers: myActiveDuelRaw.answers[playerId] || {},
-      progress
-    };
+    activeDuel = { ...sum, myAnswers: myActiveDuelRaw.answers[playerId] || {}, progress };
   }
 
-  // Pending challenges involving me
   const pendingChallenges = playerId
-    ? room.duels
-        .filter((d) => d.status === 'pending' && d.participantIds.includes(playerId))
-        .map((d) => buildDuelSummary(room, d))
+    ? room.duels.filter((d) => d.status === 'pending' && d.participantIds.includes(playerId)).map((d) => buildDuelSummary(room, d))
     : [];
 
-  // Latest completed duel I participated in (or latest in room)
   const completedDuels = room.duels
     .filter((d) => d.status === 'review')
     .slice()
     .reverse()
     .map((d) => buildDuelSummary(room, d));
 
-  const latestMyReview = playerId
-    ? completedDuels.find((d) => d.participantIds.includes(playerId)) || null
-    : null;
-
   return {
     roomCode: room.code,
+    aiEnabled: Boolean(GEMINI_API_KEY),
     countdown: getCountdownInfo(),
     avatars: AVATARS,
-    allCategories: CATEGORIES,
+    allCategories: getRoomCategories(room),
+    customCategoryIds: (room.customCategories || []).map((c) => c.id),
     selectedCategories: room.selectedCategories,
     roundDurationSec: room.roundDurationSec,
     me,
     players,
     activeDuel,
     pendingChallenges,
-    latestMyReview,
     duelsHistory: completedDuels
   };
 }
@@ -421,10 +505,7 @@ function buildRoomState(room, playerId) {
 // --- HTTP Helpers ---
 
 function sendJson(res, status, data) {
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store'
-  });
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(data));
 }
 
@@ -433,10 +514,7 @@ function readJsonBody(req) {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
-      if (raw.length > 100000) {
-        reject(new Error('Payload trop grand'));
-        req.destroy();
-      }
+      if (raw.length > 100000) { reject(new Error('Payload trop grand')); req.destroy(); }
     });
     req.on('end', () => {
       if (!raw) return resolve({});
@@ -481,7 +559,6 @@ function serveStatic(req, res, pathname) {
 async function handleApi(req, res, urlObj) {
   const { pathname, searchParams } = urlObj;
 
-  // Real-time SSE + Online presence tracking
   if (req.method === 'GET' && pathname === '/api/events') {
     const code = normalizeRoomCode(searchParams.get('room'));
     const pid = searchParams.get('playerId') || null;
@@ -519,7 +596,6 @@ async function handleApi(req, res, urlObj) {
   const body = await readJsonBody(req);
   const room = getOrCreateRoom(body.room);
 
-  // Join
   if (pathname === '/api/join') {
     const name = String(body.name || '').trim().slice(0, 24);
     if (!name) return sendJson(res, 400, { error: 'Entre ton pseudo !' });
@@ -549,10 +625,11 @@ async function handleApi(req, res, urlObj) {
   const player = playerId ? room.players[playerId] : null;
   if (!player) return sendJson(res, 401, { error: 'Reconnecte-toi pour jouer.' });
 
-  // Update salon default categories & timer
+  // Update categories & timer
   if (pathname === '/api/settings') {
+    const allIds = getRoomCategories(room).map((c) => c.id);
     if (Array.isArray(body.categories)) {
-      const validIds = body.categories.filter((id) => CATEGORIES.some((c) => c.id === id));
+      const validIds = body.categories.filter((id) => allIds.includes(id));
       if (validIds.length < 4) return sendJson(res, 400, { error: 'Choisis au moins 4 catégories !' });
       room.selectedCategories = validIds;
     }
@@ -565,15 +642,39 @@ async function handleApi(req, res, urlObj) {
     return sendJson(res, 200, { state: buildRoomState(room, playerId) });
   }
 
-  // Launch a Duel challenge against 1 or more online players
+  // Add or delete a custom category
+  if (pathname === '/api/categories/custom') {
+    if (body.deleteId) {
+      room.customCategories = (room.customCategories || []).filter((c) => c.id !== body.deleteId);
+      room.selectedCategories = room.selectedCategories.filter((id) => id !== body.deleteId);
+      saveStore();
+      broadcast(room.code, { type: 'STATE' });
+      return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+    }
+
+    const label = String(body.label || '').trim().slice(0, 32);
+    if (label.length < 2) return sendJson(res, 400, { error: 'Nom de catégorie trop court !' });
+    if ((room.customCategories || []).length >= 8) return sendJson(res, 400, { error: 'Maximum 8 catégories personnalisées.' });
+
+    const newCat = {
+      id: 'cust_' + crypto.randomBytes(3).toString('hex'),
+      label,
+      emoji: '✨',
+      placeholder: `Ex : ${label}...`
+    };
+    room.customCategories.push(newCat);
+    room.selectedCategories.push(newCat.id);
+    saveStore();
+    broadcast(room.code, { type: 'STATE' });
+    return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+  }
+
+  // Launch Duel Challenge
   if (pathname === '/api/duel/challenge') {
     const rawTargets = Array.isArray(body.targetIds) ? body.targetIds : [];
     const targets = [...new Set(rawTargets)].filter((id) => id !== playerId && room.players[id]);
-    if (targets.length === 0) {
-      return sendJson(res, 400, { error: 'Sélectionne au moins 1 joueur en ligne à défier !' });
-    }
+    if (targets.length === 0) return sendJson(res, 400, { error: 'Sélectionne au moins 1 joueur à défier !' });
 
-    // Prevent launching if already in an active duel
     const busy = room.duels.find((d) => (d.status === 'playing' || d.status === 'stopping') && d.participantIds.includes(playerId));
     if (busy) return sendJson(res, 400, { error: 'Tu as déjà un duel en cours !' });
 
@@ -593,21 +694,18 @@ async function handleApi(req, res, urlObj) {
       stoppedReason: null,
       answers: {},
       submitted: {},
-      overrides: {}
+      overrides: {},
+      aiVerdicts: {},
+      aiChecked: false
     };
 
     room.duels.push(duel);
     saveStore();
-    broadcast(room.code, {
-      type: 'CHALLENGE',
-      duelId: duel.id,
-      challengerName: player.name,
-      targetIds: targets
-    });
+    broadcast(room.code, { type: 'CHALLENGE', duelId: duel.id, challengerName: player.name, targetIds: targets });
     return sendJson(res, 200, { duelId: duel.id, state: buildRoomState(room, playerId) });
   }
 
-  // Accept or Decline a Duel challenge
+  // Respond to Challenge
   if (pathname === '/api/duel/respond') {
     const duel = room.duels.find((d) => d.id === body.duelId);
     if (!duel || duel.status !== 'pending') return sendJson(res, 400, { error: 'Défi introuvable ou déjà démarré.' });
@@ -615,30 +713,22 @@ async function handleApi(req, res, urlObj) {
 
     if (!body.accept) {
       duel.participantIds = duel.participantIds.filter((id) => id !== playerId);
-      if (duel.participantIds.length < 2) {
-        duel.status = 'declined';
-      }
+      if (duel.participantIds.length < 2) duel.status = 'declined';
       saveStore();
       broadcast(room.code, { type: 'STATE' });
       return sendJson(res, 200, { state: buildRoomState(room, playerId) });
     }
 
-    if (!duel.acceptedIds.includes(playerId)) {
-      duel.acceptedIds.push(playerId);
-    }
-
-    // As soon as all invited players have accepted -> System draws the letter & starts!
+    if (!duel.acceptedIds.includes(playerId)) duel.acceptedIds.push(playerId);
     if (duel.acceptedIds.length >= duel.participantIds.length) {
       startDuelNow(room, duel);
     } else {
       saveStore();
       broadcast(room.code, { type: 'STATE' });
     }
-
     return sendJson(res, 200, { state: buildRoomState(room, playerId) });
   }
 
-  // Challenger can force-start a multi-player duel once at least 1 opponent accepted
   if (pathname === '/api/duel/start-now') {
     const duel = room.duels.find((d) => d.id === body.duelId);
     if (!duel || duel.status !== 'pending') return sendJson(res, 400, { error: 'Défi introuvable.' });
@@ -649,12 +739,9 @@ async function handleApi(req, res, urlObj) {
     return sendJson(res, 200, { state: buildRoomState(room, playerId) });
   }
 
-  // Live draft save
   if (pathname === '/api/duel/draft') {
     const duel = room.duels.find((d) => d.id === body.duelId);
-    if (!duel || duel.status !== 'playing' || !duel.participantIds.includes(playerId)) {
-      return sendJson(res, 200, { ok: false });
-    }
+    if (!duel || duel.status !== 'playing' || !duel.participantIds.includes(playerId)) return sendJson(res, 200, { ok: false });
     const clean = {};
     for (const cid of duel.categories) clean[cid] = String(body.answers?.[cid] || '').trim().slice(0, 60);
     duel.answers[playerId] = clean;
@@ -662,12 +749,9 @@ async function handleApi(req, res, urlObj) {
     return sendJson(res, 200, { ok: true });
   }
 
-  // STOP ! -> Locks duel & auto-submits opponent(s) -> Automatic System Correction
   if (pathname === '/api/duel/stop') {
     const duel = room.duels.find((d) => d.id === body.duelId);
-    if (!duel || duel.status !== 'playing' || !duel.participantIds.includes(playerId)) {
-      return sendJson(res, 200, { state: buildRoomState(room, playerId) });
-    }
+    if (!duel || duel.status !== 'playing' || !duel.participantIds.includes(playerId)) return sendJson(res, 200, { state: buildRoomState(room, playerId) });
 
     const clean = {};
     let validCount = 0;
@@ -678,9 +762,7 @@ async function handleApi(req, res, urlObj) {
     }
 
     if (validCount < duel.categories.length && !body.force) {
-      return sendJson(res, 400, {
-        error: `Remplis toutes les cases avec la lettre ${duel.letter} avant STOP ! (${validCount}/${duel.categories.length})`
-      });
+      return sendJson(res, 400, { error: `Remplis toutes les cases avec la lettre ${duel.letter} avant STOP ! (${validCount}/${duel.categories.length})` });
     }
 
     clearDuelTimer(duel.id);
@@ -706,7 +788,6 @@ async function handleApi(req, res, urlObj) {
     return sendJson(res, 200, { state: buildRoomState(room, playerId) });
   }
 
-  // Auto-submit from opponent(s) on STOP
   if (pathname === '/api/duel/autosubmit') {
     const duel = room.duels.find((d) => d.id === body.duelId);
     if (!duel || (duel.status !== 'stopping' && duel.status !== 'playing') || !duel.participantIds.includes(playerId)) {
@@ -719,14 +800,13 @@ async function handleApi(req, res, urlObj) {
 
     const allDone = duel.participantIds.every((pid) => duel.submitted[pid]);
     if (duel.status === 'stopping' && allDone) {
-      finalizeDuelToReview(room, duel);
+      await finalizeDuelToReview(room, duel);
     } else {
       saveStore();
     }
     return sendJson(res, 200, { state: buildRoomState(room, playerId) });
   }
 
-  // Optional override on a corrected word
   if (pathname === '/api/duel/override') {
     const duel = room.duels.find((d) => d.id === body.duelId);
     if (!duel || duel.status !== 'review') return sendJson(res, 400, { error: 'Duel introuvable.' });
@@ -746,11 +826,8 @@ async function handleApi(req, res, urlObj) {
 const server = http.createServer(async (req, res) => {
   try {
     const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-    if (urlObj.pathname.startsWith('/api/')) {
-      await handleApi(req, res, urlObj);
-    } else {
-      serveStatic(req, res, urlObj.pathname);
-    }
+    if (urlObj.pathname.startsWith('/api/')) await handleApi(req, res, urlObj);
+    else serveStatic(req, res, urlObj.pathname);
   } catch (err) {
     console.error('Erreur serveur:', err);
     sendJson(res, 500, { error: err.message || 'Erreur interne du serveur' });
@@ -758,5 +835,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`🎓 LE PETIT BAC DUELS EN LIGNE lancé sur http://localhost:${PORT}`);
+  console.log(`🎓 LE PETIT BAC PWA lancé sur http://localhost:${PORT} (stockage: ${STORE_PATH}, IA: ${GEMINI_API_KEY ? 'ON' : 'OFF'})`);
 });
