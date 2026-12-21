@@ -3,7 +3,13 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 let webpush = null;
-const { AVATARS, LETTERS, CATEGORIES } = require('./data/content');
+const { AVATARS, LETTERS, CATEGORIES, BOT_WORDS } = require('./data/content');
+
+const POWERUP_CATALOG = {
+  autofill: { id: 'autofill', name: 'Auto-Remplir', desc: 'Remplit 1 catégorie vide avec un mot valide', cost: 40 },
+  double: { id: 'double', name: 'Double ×2', desc: 'Double tes 2 meilleures réponses du duel', cost: 60 },
+  extra_time: { id: 'extra_time', name: '+20 Secondes', desc: 'Ajoute 20s au chronomètre du duel', cost: 50 }
+};
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = fs.existsSync(path.join(__dirname, 'dist'))
@@ -332,6 +338,7 @@ function evaluateDuel(room, duel) {
     let total = 0;
     let uniqueCount = 0;
     const details = {};
+    const validScores = [];
     for (const cid of catIds) {
       const key = `${pid}:${cid}`;
       const f = autoFlags[key];
@@ -347,12 +354,22 @@ function evaluateDuel(room, duel) {
           points = 20;
           uniqueCount += 1;
         }
+        validScores.push(points);
       }
 
       total += points;
       details[cid] = { raw: f.raw, status, points, valid: f.valid, aiNote: f.aiNote };
     }
-    perPlayer[pid] = { total, uniqueCount, details };
+
+    // Power-up Double x2: doubles the top 2 valid answers
+    let bonusPoints = 0;
+    if (duel.powerups?.[pid]?.double && validScores.length > 0) {
+      validScores.sort((a, b) => b - a);
+      bonusPoints = (validScores[0] || 0) + (validScores[1] || 0);
+      total += bonusPoints;
+    }
+
+    perPlayer[pid] = { total, bonusPoints, uniqueCount, details };
   }
 
   return perPlayer;
@@ -400,11 +417,36 @@ function buildDuelSummary(room, duel) {
   };
 }
 
+function ensureAccountGameData(acc) {
+  if (!acc) return;
+  if (typeof acc.creditsSpent !== 'number') acc.creditsSpent = 0;
+  if (!acc.inventory) acc.inventory = { autofill: 1, double: 1, extra_time: 0 };
+}
+
+function buildPlayerBadges(s) {
+  return [
+    { id: 'first_duel', name: 'Premier Sang', desc: 'Jouer 1 duel', unlocked: s.duelsPlayed >= 1, progress: Math.min(1, s.duelsPlayed), target: 1 },
+    { id: 'winner', name: 'Vainqueur', desc: 'Remporter 1 duel', unlocked: s.wins >= 1, progress: Math.min(1, s.wins), target: 1 },
+    { id: 'flash', name: 'Éclair', desc: 'Cliquer STOP 2 fois', unlocked: s.stops >= 2, progress: Math.min(2, s.stops), target: 2 },
+    { id: 'streak3', name: 'Inarrêtable', desc: 'Série de 3 victoires', unlocked: s.maxStreak >= 3, progress: Math.min(3, s.maxStreak), target: 3 },
+    { id: 'lexicon', name: 'Lexique d’Or', desc: '10 mots uniques (+20)', unlocked: s.uniques >= 10, progress: Math.min(10, s.uniques), target: 10 },
+    { id: 'legend', name: 'Légende', desc: 'Atteindre 500 points', unlocked: s.totalScore >= 500, progress: Math.min(500, s.totalScore), target: 500 }
+  ];
+}
+
+function getLevelInfo(totalScore) {
+  const level = Math.floor(totalScore / 150) + 1;
+  const xpInLevel = totalScore % 150;
+  const ranks = ['Recrue', 'Challenger', 'Stratège', 'Maître des Mots', 'Grand Maître', 'Légende'];
+  const rankTitle = ranks[Math.min(ranks.length - 1, level - 1)];
+  return { level, xp: xpInLevel, nextLevelXp: 150, rankTitle };
+}
+
 function computeLeaderboard(room) {
   const onlineSet = getOnlinePlayerIds(room.code);
   const stats = {};
   for (const pid of Object.keys(room.players)) {
-    stats[pid] = { totalScore: 0, wins: 0, duelsPlayed: 0, stops: 0, uniques: 0, streak: 0 };
+    stats[pid] = { totalScore: 0, wins: 0, duelsPlayed: 0, stops: 0, uniques: 0, streak: 0, maxStreak: 0 };
   }
 
   for (const duel of room.duels) {
@@ -427,13 +469,13 @@ function computeLeaderboard(room) {
       if (pid === bestPid && best > 0) {
         stats[pid].wins += 1;
         stats[pid].streak += 1;
+        if (stats[pid].streak > stats[pid].maxStreak) stats[pid].maxStreak = stats[pid].streak;
       } else {
         stats[pid].streak = 0;
       }
     }
   }
 
-  // Determine top badge holders
   let topStopPid = null, maxStops = 0;
   let topUniquePid = null, maxUniques = 2;
   for (const [pid, s] of Object.entries(stats)) {
@@ -444,10 +486,19 @@ function computeLeaderboard(room) {
   const list = Object.values(room.players)
     .map((p) => {
       const s = stats[p.id];
+      const acc = store.accounts?.[p.id];
+      if (acc) ensureAccountGameData(acc);
+      const badgeDetails = buildPlayerBadges(s);
+      const unlockedCount = badgeDetails.filter((b) => b.unlocked).length;
+      const earnedCredits = 100 + s.duelsPlayed * 30 + s.wins * 50 + unlockedCount * 50;
+      const credits = Math.max(0, earnedCredits - (acc?.creditsSpent || 0));
+      const lvl = getLevelInfo(s.totalScore);
+
       const badges = [];
-      if (p.id === topStopPid) badges.push('⚡ Éclair');
-      if (p.id === topUniquePid) badges.push('📚 Dictionnaire');
-      if (s.streak >= 2) badges.push(`🔥 Série x${s.streak}`);
+      if (p.id === topStopPid) badges.push('Éclair');
+      if (p.id === topUniquePid) badges.push('Dictionnaire');
+      if (s.streak >= 2) badges.push(`Série x${s.streak}`);
+
       return {
         id: p.id,
         name: p.name,
@@ -456,12 +507,20 @@ function computeLeaderboard(room) {
         totalScore: s.totalScore,
         wins: s.wins,
         duelsPlayed: s.duelsPlayed,
+        streak: s.streak,
+        level: lvl.level,
+        xp: lvl.xp,
+        nextLevelXp: lvl.nextLevelXp,
+        rankTitle: lvl.rankTitle,
+        credits,
+        inventory: acc?.inventory || { autofill: 1, double: 1, extra_time: 0 },
+        badgeDetails,
         badges
       };
     })
     .sort((a, b) => b.totalScore - a.totalScore || b.wins - a.wins || a.name.localeCompare(b.name));
 
-  if (list[0] && list[0].totalScore > 0) list[0].badges.unshift('👑 Leader');
+  if (list[0] && list[0].totalScore > 0) list[0].badges.unshift('Leader');
   return list;
 }
 
@@ -578,7 +637,12 @@ function buildRoomState(room, playerId) {
         total: myActiveDuelRaw.categories.length
       };
     });
-    activeDuel = { ...sum, myAnswers: myActiveDuelRaw.answers[playerId] || {}, progress };
+    activeDuel = {
+      ...sum,
+      myAnswers: myActiveDuelRaw.answers[playerId] || {},
+      myActivePowerups: myActiveDuelRaw.powerups?.[playerId] || {},
+      progress
+    };
   }
 
   const pendingChallenges = playerId
@@ -594,6 +658,7 @@ function buildRoomState(room, playerId) {
   return {
     roomCode: room.code,
     aiEnabled: Boolean(GEMINI_API_KEY),
+    powerupCatalog: Object.values(POWERUP_CATALOG),
     countdown: getCountdownInfo(),
     avatars: AVATARS,
     allCategories: getRoomCategories(room),
@@ -808,6 +873,75 @@ async function handleApi(req, res, urlObj) {
       saveStore();
     }
     return sendJson(res, 200, { ok: true });
+  }
+
+  // Buy a power-up with earned credits
+  if (pathname === '/api/powerup/buy') {
+    const item = POWERUP_CATALOG[body.type];
+    if (!item) return sendJson(res, 400, { error: 'Bonus inconnu.' });
+    ensureAccountGameData(acc);
+    const meStats = computeLeaderboard(room).find((p) => p.id === playerId);
+    if (!meStats || meStats.credits < item.cost) {
+      return sendJson(res, 400, { error: `Crédits insuffisants (${item.cost} requis).` });
+    }
+    acc.creditsSpent += item.cost;
+    acc.inventory[item.id] = (acc.inventory[item.id] || 0) + 1;
+    saveStore();
+    return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+  }
+
+  // Use a power-up DURING an active duel
+  if (pathname === '/api/duel/powerup') {
+    const duel = room.duels.find((d) => d.id === body.duelId);
+    if (!duel || duel.status !== 'playing' || !duel.participantIds.includes(playerId)) {
+      return sendJson(res, 400, { error: 'Aucun duel actif.' });
+    }
+    const type = body.type;
+    ensureAccountGameData(acc);
+    if (!acc.inventory[type] || acc.inventory[type] <= 0) {
+      return sendJson(res, 400, { error: 'Tu n’as plus ce bonus en stock !' });
+    }
+    if (!duel.powerups) duel.powerups = {};
+    if (!duel.powerups[playerId]) duel.powerups[playerId] = {};
+
+    if (type === 'autofill') {
+      const myAns = duel.answers[playerId] || {};
+      const dict = BOT_WORDS[duel.letter] || {};
+      const targetCat =
+        (body.categoryId && duel.categories.includes(body.categoryId) && body.categoryId) ||
+        duel.categories.find((cid) => !normalizeWord(myAns[cid] || '').startsWith(duel.letter) && dict[cid]);
+      if (!targetCat || !dict[targetCat]) {
+        return sendJson(res, 400, { error: 'Toutes les catégories disponibles sont déjà remplies !' });
+      }
+      if (!duel.answers[playerId]) duel.answers[playerId] = {};
+      duel.answers[playerId][targetCat] = dict[targetCat];
+      acc.inventory.autofill -= 1;
+      saveStore();
+      broadcast(room.code, { type: 'PROGRESS', duelId: duel.id });
+      return sendJson(res, 200, { categoryId: targetCat, word: dict[targetCat], state: buildRoomState(room, playerId) });
+    }
+
+    if (type === 'double') {
+      if (duel.powerups[playerId].double) return sendJson(res, 400, { error: 'Double ×2 déjà actif sur ce duel !' });
+      duel.powerups[playerId].double = true;
+      acc.inventory.double -= 1;
+      saveStore();
+      return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+    }
+
+    if (type === 'extra_time') {
+      if (!duel.endsAt) return sendJson(res, 400, { error: 'Ce duel n’a pas de chronomètre !' });
+      duel.endsAt += 20000;
+      clearDuelTimer(duel.id);
+      const remaining = Math.max(1000, duel.endsAt - Date.now());
+      duelTimers.set(duel.id, setTimeout(() => triggerDuelTimeout(room, duel.id), remaining));
+      acc.inventory.extra_time -= 1;
+      saveStore();
+      broadcast(room.code, { type: 'STATE' });
+      return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+    }
+
+    return sendJson(res, 400, { error: 'Type de bonus invalide.' });
   }
 
   // Update categories & timer

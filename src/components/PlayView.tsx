@@ -14,11 +14,21 @@ import {
   StopCircle,
   Sparkles,
   Link2,
-  Trophy
+  Trophy,
+  Zap,
+  Wand2,
+  Timer,
+  Coins,
+  Flame,
+  Award,
+  Lock,
+  BookOpen,
+  Crown
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Avatar } from './Avatar';
 import { apiPost, formatTimer, normalizeWord } from '../lib/api';
+import { SFX } from '../lib/sound';
 import type { DuelSummary, RoomState, SessionData } from '../types';
 
 interface PlayViewProps {
@@ -40,6 +50,21 @@ const TIMER_OPTS = [
   { v: 180, label: '3 min' }
 ];
 
+function PowerupIcon({ id, className }: { id: string; className?: string }) {
+  if (id === 'autofill') return <Wand2 className={className} />;
+  if (id === 'double') return <Zap className={className} />;
+  return <Timer className={className} />;
+}
+
+function BadgeIcon({ id, className }: { id: string; className?: string }) {
+  if (id === 'first_duel') return <Swords className={className} />;
+  if (id === 'winner') return <Trophy className={className} />;
+  if (id === 'flash') return <Zap className={className} />;
+  if (id === 'streak3') return <Flame className={className} />;
+  if (id === 'lexicon') return <BookOpen className={className} />;
+  return <Crown className={className} />;
+}
+
 export const PlayView: React.FC<PlayViewProps> = ({
   state,
   session,
@@ -59,13 +84,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
   const draftTimerRef = useRef<number | null>(null);
 
+  const me = state.me!;
   const activeDuel = state.activeDuel;
   const reviewDuel: DuelSummary | null = useMemo(
     () => (reviewDuelId ? state.duelsHistory.find((d) => d.id === reviewDuelId) || null : null),
     [reviewDuelId, state.duelsHistory]
   );
 
-  // Initialize local answers when a new active duel starts
   useEffect(() => {
     if (activeDuel?.id) {
       const initial = activeDuel.myAnswers || {};
@@ -74,7 +99,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
     }
   }, [activeDuel?.id]);
 
-  // Live countdown timer
   useEffect(() => {
     if (!activeDuel || activeDuel.status !== 'playing' || !activeDuel.endsAt) {
       setSecondsLeft(null);
@@ -89,7 +113,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
     return () => window.clearInterval(iv);
   }, [activeDuel?.id, activeDuel?.status, activeDuel?.endsAt]);
 
-  // --- MODE 1: ACTIVE DUEL FORM ---
+  // --- MODE 1: ACTIVE DUEL FORM + POWER-UP BAR ---
   if (activeDuel && activeDuel.status === 'playing') {
     const letter = activeDuel.letter || 'A';
     const validCount = activeDuel.categories.filter((c) =>
@@ -97,6 +121,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
     ).length;
     const allDone = validCount === activeDuel.categories.length;
     const pct = Math.round((validCount / Math.max(1, activeDuel.categories.length)) * 100);
+    const inv = me.inventory || { autofill: 0, double: 0, extra_time: 0 };
+    const doubleActive = Boolean(activeDuel.myActivePowerups?.double);
 
     const handleInput = (catId: string, val: string) => {
       const next = { ...localAnswers, [catId]: val };
@@ -108,10 +134,38 @@ export const PlayView: React.FC<PlayViewProps> = ({
       }, 700);
     };
 
+    const usePowerup = async (type: 'autofill' | 'double' | 'extra_time') => {
+      try {
+        // Sync latest typed words before autofill so we don't overwrite a filled field
+        if (type === 'autofill') {
+          await apiPost('/api/duel/draft', session, { duelId: activeDuel.id, answers: localAnswers });
+        }
+        const data = await apiPost<{ state: RoomState; categoryId?: string; word?: string }>(
+          '/api/duel/powerup',
+          session,
+          { duelId: activeDuel.id, type }
+        );
+        SFX.land();
+        if (type === 'autofill' && data.categoryId && data.word) {
+          const next = { ...localAnswers, [data.categoryId]: data.word };
+          setLocalAnswers(next);
+          liveAnswersRef.current = next;
+          toast.success(`Auto-Remplir : "${data.word}" ajouté`);
+        } else if (type === 'double') {
+          toast.success('Double ×2 activé sur tes 2 meilleures réponses');
+        } else if (type === 'extra_time') {
+          toast.success('+20 secondes ajoutées au chronomètre');
+        }
+        onStateChange(data.state);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Erreur bonus');
+      }
+    };
+
     return (
       <div className="pb-28">
         {/* Sticky Letter & Progress Header */}
-        <div className="sticky top-14 z-20 mb-4 rounded-2xl border border-zinc-800 bg-surface-900/95 p-3.5 shadow-xl backdrop-blur-md">
+        <div className="sticky top-14 z-20 mb-3 rounded-2xl border border-zinc-800 bg-surface-900/95 p-3.5 shadow-xl backdrop-blur-md">
           <div className="flex items-center gap-3.5">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-indigo-500 text-2xl font-black text-white shadow-md shadow-indigo-500/30">
               {letter}
@@ -153,6 +207,44 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 </div>
               )}
             </div>
+          </div>
+
+          {/* In-Duel Tactical Power-Up Bar */}
+          <div className="mt-3 grid grid-cols-3 gap-1.5 border-t border-zinc-800/80 pt-2.5">
+            <button
+              type="button"
+              disabled={inv.autofill <= 0}
+              onClick={() => usePowerup('autofill')}
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-zinc-800 bg-surface-950 px-2 py-1.5 text-[11px] font-semibold text-zinc-200 transition hover:border-indigo-500/50 disabled:opacity-35"
+            >
+              <Wand2 className="h-3.5 w-3.5 text-indigo-400" />
+              <span>Indice</span>
+              <span className="rounded bg-zinc-800 px-1 text-[10px] text-zinc-400">{inv.autofill}</span>
+            </button>
+            <button
+              type="button"
+              disabled={inv.double <= 0 || doubleActive}
+              onClick={() => usePowerup('double')}
+              className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition disabled:opacity-45 ${
+                doubleActive
+                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                  : 'border-zinc-800 bg-surface-950 text-zinc-200 hover:border-amber-500/50'
+              }`}
+            >
+              <Zap className="h-3.5 w-3.5 text-amber-400" />
+              <span>{doubleActive ? '×2 Actif' : 'Double ×2'}</span>
+              {!doubleActive && <span className="rounded bg-zinc-800 px-1 text-[10px] text-zinc-400">{inv.double}</span>}
+            </button>
+            <button
+              type="button"
+              disabled={inv.extra_time <= 0 || !activeDuel.endsAt}
+              onClick={() => usePowerup('extra_time')}
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-zinc-800 bg-surface-950 px-2 py-1.5 text-[11px] font-semibold text-zinc-200 transition hover:border-emerald-500/50 disabled:opacity-35"
+            >
+              <Timer className="h-3.5 w-3.5 text-emerald-400" />
+              <span>+20s</span>
+              <span className="rounded bg-zinc-800 px-1 text-[10px] text-zinc-400">{inv.extra_time}</span>
+            </button>
           </div>
         </div>
 
@@ -227,7 +319,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
     );
   }
 
-  // --- MODE 2: DUEL REVIEW (COMPACT & CLEAN) ---
+  // --- MODE 2: DUEL REVIEW ---
   if (reviewDuel) {
     const winner = reviewDuel.winner;
     const activeCatId =
@@ -237,7 +329,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
     const activeCat = reviewDuel.categories.find((c) => c.id === activeCatId);
 
     const handleRematch = async () => {
-      const oppIds = reviewDuel.participantIds.filter((id) => id !== state.me?.id);
+      const oppIds = reviewDuel.participantIds.filter((id) => id !== me.id);
       if (!oppIds.length) { onClearReview(); return; }
       try {
         const data = await apiPost('/api/duel/challenge', session, { targetIds: oppIds });
@@ -257,10 +349,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         `Rejoins le salon : ${window.location.origin}/?room=${encodeURIComponent(state.roomCode)}`
       ];
       const text = lines.join('\n');
-      if (navigator.share) {
-        navigator.share({ title: 'Petit Bac', text }).catch(() => {});
-        return;
-      }
+      if (navigator.share) { navigator.share({ title: 'Petit Bac', text }).catch(() => {}); return; }
       window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
     };
 
@@ -279,7 +368,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
     return (
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
-        <div className="rounded-2xl border border-zinc-800 bg-gradient-to-b from-indigo-500/10 to-surface-900 p-5 text-center">
+        <div className="rounded-2xl border border-zinc-800 bg-gradient-to-b from-indigo-500/15 to-surface-900 p-5 text-center">
           <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-300">
             <Trophy className="h-3.5 w-3.5" />
             Duel #{reviewDuel.number} · Lettre {reviewDuel.letter}
@@ -320,37 +409,43 @@ export const PlayView: React.FC<PlayViewProps> = ({
             onClick={onClearReview}
             className="mt-2.5 w-full rounded-xl py-2 text-xs font-medium text-zinc-400 transition hover:text-zinc-200"
           >
-            Retour au salon
+            Retour au tableau de bord
           </button>
         </div>
 
-        {/* Compact Round Ranking */}
         <div className="rounded-2xl border border-zinc-800/80 bg-surface-900 p-4">
-          <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-zinc-400">
-            Scores du duel
-          </h3>
+          <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-zinc-400">Scores du duel</h3>
           <div className="space-y-2">
-            {reviewDuel.ranking.map((p, i) => (
-              <div
-                key={p.id}
-                className={`flex items-center justify-between rounded-xl border px-3 py-2.5 ${
-                  p.id === state.me?.id
-                    ? 'border-indigo-500/40 bg-indigo-500/10'
-                    : 'border-zinc-800/70 bg-surface-950'
-                }`}
-              >
-                <div className="flex items-center gap-2.5">
-                  <span className="w-5 text-xs font-bold text-zinc-500">#{i + 1}</span>
-                  <Avatar name={p.name} size="sm" />
-                  <span className="text-sm font-medium text-zinc-100">{p.name}</span>
+            {reviewDuel.ranking.map((p, i) => {
+              const bonusPts = reviewDuel.evaluation?.[p.id]?.bonusPoints || 0;
+              return (
+                <div
+                  key={p.id}
+                  className={`flex items-center justify-between rounded-xl border px-3 py-2.5 ${
+                    p.id === me.id
+                      ? 'border-indigo-500/40 bg-indigo-500/10'
+                      : 'border-zinc-800/70 bg-surface-950'
+                  }`}
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-5 text-xs font-bold text-zinc-500">#{i + 1}</span>
+                    <Avatar name={p.name} size="sm" />
+                    <div>
+                      <span className="text-sm font-medium text-zinc-100">{p.name}</span>
+                      {bonusPts > 0 && (
+                        <span className="ml-2 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                          ×2 (+{bonusPts})
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <span className="text-sm font-bold tabular-nums text-indigo-300">{p.score} pts</span>
                 </div>
-                <span className="text-sm font-bold tabular-nums text-indigo-300">{p.score} pts</span>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 
-        {/* Collapsible Answers Review (1 category at a time) */}
         <button
           type="button"
           onClick={() => setReviewOpen((v) => !v)}
@@ -403,27 +498,18 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   >
                     <div className="min-w-0 flex-1">
                       <div className="text-[11px] font-medium text-zinc-500">{p.name}</div>
-                      <div
-                        className={`truncate text-sm font-semibold ${
-                          !cell?.valid ? 'text-zinc-500 line-through' : 'text-zinc-100'
-                        }`}
-                      >
+                      <div className={`truncate text-sm font-semibold ${!cell?.valid ? 'text-zinc-500 line-through' : 'text-zinc-100'}`}>
                         {cell?.raw || '—'}
                       </div>
-                      {cell?.aiNote && (
-                        <div className="mt-0.5 text-[11px] text-rose-400">{cell.aiNote}</div>
-                      )}
+                      {cell?.aiNote && <div className="mt-0.5 text-[11px] text-rose-400">{cell.aiNote}</div>}
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <span className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${badgeStyle}`}>
-                        {badgeLbl}
-                      </span>
+                      <span className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${badgeStyle}`}>{badgeLbl}</span>
                       {canOverride && (
                         <button
                           type="button"
                           onClick={() => handleOverride(p.id, activeCat.id)}
                           className="flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 transition hover:bg-zinc-800 hover:text-white"
-                          title={cell?.valid ? 'Invalider ce mot' : 'Valider ce mot'}
                         >
                           {cell?.valid ? <X className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
                         </button>
@@ -439,14 +525,16 @@ export const PlayView: React.FC<PlayViewProps> = ({
     );
   }
 
-  // --- MODE 3: LOBBY (CHALLENGE ONLINE PLAYERS) ---
-  const others = state.players.filter((p) => p.id !== state.me?.id);
+  // --- MODE 3: GAME DASHBOARD LOBBY ---
+  const others = state.players.filter((p) => p.id !== me.id);
   const onlineCount = others.filter((p) => p.online).length;
+  const xpPct = Math.min(100, Math.round((me.xp / Math.max(1, me.nextLevelXp)) * 100));
+  const catalog = state.powerupCatalog || [];
+  const inv = me.inventory || { autofill: 0, double: 0, extra_time: 0 };
+  const unlockedBadgesCount = (me.badgeDetails || []).filter((b) => b.unlocked).length;
 
   const toggleTarget = (id: string) => {
-    setSelectedTargets((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-    );
+    setSelectedTargets((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
   const launchDuel = async () => {
@@ -455,36 +543,31 @@ export const PlayView: React.FC<PlayViewProps> = ({
       setSelectedTargets([]);
       onStateChange(data.state);
       toast.success('Défi envoyé');
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Erreur');
-    }
+    } catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
   };
 
   const respondDuel = async (duelId: string, accept: boolean) => {
-    try {
-      const data = await apiPost('/api/duel/respond', session, { duelId, accept });
-      onStateChange(data.state);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Erreur');
-    }
+    try { onStateChange((await apiPost('/api/duel/respond', session, { duelId, accept })).state); }
+    catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
   };
 
   const startNowDuel = async (duelId: string) => {
+    try { onStateChange((await apiPost('/api/duel/start-now', session, { duelId })).state); }
+    catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
+  };
+
+  const buyPowerup = async (type: 'autofill' | 'double' | 'extra_time') => {
     try {
-      const data = await apiPost('/api/duel/start-now', session, { duelId });
+      const data = await apiPost('/api/powerup/buy', session, { type });
+      SFX.land();
       onStateChange(data.state);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Erreur');
-    }
+      toast.success('Bonus ajouté à ton inventaire');
+    } catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
   };
 
   const updateSettings = async (payload: Record<string, unknown>) => {
-    try {
-      const data = await apiPost('/api/settings', session, payload);
-      onStateChange(data.state);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Erreur');
-    }
+    try { onStateChange((await apiPost('/api/settings', session, payload)).state); }
+    catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
   };
 
   const addCustomCategory = async (e: React.FormEvent) => {
@@ -495,22 +578,93 @@ export const PlayView: React.FC<PlayViewProps> = ({
       setCustomCat('');
       onStateChange(data.state);
       toast.success('Catégorie ajoutée');
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Erreur');
-    }
+    } catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
   };
 
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
+      {/* ANIMATED GAME HERO BOX */}
+      <div className="relative overflow-hidden rounded-2xl border border-indigo-500/30 bg-gradient-to-br from-indigo-950/70 via-surface-900 to-surface-950 p-4 shadow-xl">
+        {/* Subtle floating animated letters in background */}
+        <motion.span
+          animate={{ y: [0, -8, 0], rotate: [-6, 4, -6] }}
+          transition={{ duration: 5, repeat: Infinity, ease: 'easeInOut' }}
+          className="pointer-events-none absolute -right-2 -top-3 select-none text-7xl font-black text-indigo-500/10"
+        >
+          A
+        </motion.span>
+        <motion.span
+          animate={{ y: [0, 7, 0], rotate: [8, -4, 8] }}
+          transition={{ duration: 6.2, repeat: Infinity, ease: 'easeInOut' }}
+          className="pointer-events-none absolute bottom-1 right-16 select-none text-5xl font-black text-violet-400/10"
+        >
+          Z
+        </motion.span>
+
+        <div className="relative z-10 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Avatar name={me.name} size="lg" online />
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-bold text-white">{me.name}</h2>
+                <span className="rounded-md bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-indigo-300">
+                  Niv. {me.level}
+                </span>
+              </div>
+              <p className="text-xs font-medium text-zinc-400">{me.rankTitle}</p>
+            </div>
+          </div>
+          <div className="text-right">
+            <div className="text-lg font-black tabular-nums text-white">{me.totalScore}</div>
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-500">Points</div>
+          </div>
+        </div>
+
+        {/* XP Progress Bar */}
+        <div className="relative z-10 mt-3.5">
+          <div className="mb-1 flex justify-between text-[11px] font-medium text-zinc-400">
+            <span>Progression Niveau {me.level + 1}</span>
+            <span className="tabular-nums text-indigo-300">{me.xp} / {me.nextLevelXp} XP</span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-950/90">
+            <motion.div
+              initial={{ width: 0 }}
+              animate={{ width: `${xpPct}%` }}
+              transition={{ duration: 0.6, ease: 'easeOut' }}
+              className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-violet-400"
+            />
+          </div>
+        </div>
+
+        {/* Quick 3-Stat Strip */}
+        <div className="relative z-10 mt-3.5 grid grid-cols-3 gap-2">
+          <div className="rounded-xl border border-zinc-800/80 bg-surface-950/70 px-2.5 py-2">
+            <div className="flex items-center gap-1 text-[10px] font-medium text-zinc-400">
+              <Trophy className="h-3 w-3 text-amber-400" /> Victoires
+            </div>
+            <div className="mt-0.5 text-sm font-bold tabular-nums text-white">{me.wins}</div>
+          </div>
+          <div className="rounded-xl border border-zinc-800/80 bg-surface-950/70 px-2.5 py-2">
+            <div className="flex items-center gap-1 text-[10px] font-medium text-zinc-400">
+              <Flame className="h-3 w-3 text-rose-400" /> Série
+            </div>
+            <div className="mt-0.5 text-sm font-bold tabular-nums text-white">{me.streak}</div>
+          </div>
+          <div className="rounded-xl border border-zinc-800/80 bg-surface-950/70 px-2.5 py-2">
+            <div className="flex items-center gap-1 text-[10px] font-medium text-zinc-400">
+              <Coins className="h-3 w-3 text-emerald-400" /> Crédits
+            </div>
+            <div className="mt-0.5 text-sm font-bold tabular-nums text-emerald-300">{me.credits}</div>
+          </div>
+        </div>
+      </div>
+
       {/* Pending Challenges */}
       {state.pendingChallenges.map((ch) => {
-        const iAccepted = ch.acceptedIds.includes(state.me?.id || '');
-        const isChallenger = ch.challengerId === state.me?.id;
+        const iAccepted = ch.acceptedIds.includes(me.id);
+        const isChallenger = ch.challengerId === me.id;
         return (
-          <div
-            key={ch.id}
-            className="rounded-2xl border border-indigo-500/40 bg-indigo-500/10 p-4"
-          >
+          <div key={ch.id} className="rounded-2xl border border-indigo-500/40 bg-indigo-500/10 p-4">
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-indigo-300">
                 <Swords className="h-3.5 w-3.5" /> Défi en attente
@@ -527,7 +681,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 <button
                   type="button"
                   onClick={() => respondDuel(ch.id, true)}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-500 py-2.5 text-xs font-semibold text-white transition hover:bg-indigo-400"
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-500 py-2.5 text-xs font-semibold text-white hover:bg-indigo-400"
                 >
                   <Check className="h-4 w-4" /> Accepter le duel
                 </button>
@@ -535,7 +689,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   type="button"
                   onClick={() => respondDuel(ch.id, false)}
                   className="inline-flex items-center justify-center rounded-xl border border-zinc-700 px-3.5 py-2.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
-                  aria-label="Refuser"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -549,18 +702,16 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 <Sparkles className="h-3.5 w-3.5" /> Démarrer maintenant
               </button>
             ) : (
-              <p className="mt-2 text-xs text-zinc-400">
-                En attente de confirmation de ton adversaire...
-              </p>
+              <p className="mt-2 text-xs text-zinc-400">En attente de confirmation...</p>
             )}
           </div>
         );
       })}
 
-      {/* Challenge Online Players Card */}
+      {/* Challenge Online Players */}
       <div className="rounded-2xl border border-zinc-800/90 bg-surface-900 p-4">
         <div className="mb-3 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-white">Lancer un duel</h2>
+          <h3 className="text-sm font-semibold text-white">Défier un joueur</h3>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
             {onlineCount} en ligne
@@ -568,25 +719,22 @@ export const PlayView: React.FC<PlayViewProps> = ({
         </div>
 
         {others.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-zinc-800 bg-surface-950/60 px-4 py-7 text-center">
-            <p className="text-sm font-medium text-zinc-300">Aucun autre joueur dans le salon</p>
+          <div className="rounded-xl border border-dashed border-zinc-800 bg-surface-950/60 px-4 py-6 text-center">
+            <p className="text-sm font-medium text-zinc-300">Aucun autre joueur connecté</p>
             <p className="mt-1 text-xs text-zinc-500">
-              Partage le lien du salon <strong className="text-zinc-300">{state.roomCode}</strong> pour défier tes amis.
+              Partage le lien du salon <strong className="text-zinc-300">{state.roomCode}</strong> pour lancer un duel.
             </p>
             <button
               type="button"
               onClick={onShareLink}
-              className="mt-4 inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-indigo-400"
+              className="mt-3.5 inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-indigo-400"
             >
               <Link2 className="h-3.5 w-3.5" />
-              Copier le lien d'invitation
+              Inviter des amis
             </button>
           </div>
         ) : (
           <>
-            <p className="mb-3 text-xs text-zinc-400">
-              Sélectionne un ou plusieurs joueurs. Dès qu'ils acceptent, le système tire la lettre.
-            </p>
             <div className="space-y-2">
               {others.map((p) => {
                 const sel = selectedTargets.includes(p.id);
@@ -606,15 +754,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
                       <div>
                         <div className="text-sm font-semibold text-zinc-100">{p.name}</div>
                         <div className="text-[11px] text-zinc-500">
-                          {p.online ? 'En ligne' : 'Hors ligne'} · {p.totalScore} pts
+                          Niv. {p.level} · {p.online ? 'En ligne' : 'Hors ligne'} · {p.totalScore} pts
                         </div>
                       </div>
                     </div>
                     <span
                       className={`flex h-6 w-6 items-center justify-center rounded-full border transition ${
-                        sel
-                          ? 'border-indigo-500 bg-indigo-500 text-white'
-                          : 'border-zinc-700 text-transparent'
+                        sel ? 'border-indigo-500 bg-indigo-500 text-white' : 'border-zinc-700 text-transparent'
                       }`}
                     >
                       <Check className="h-3.5 w-3.5" />
@@ -630,10 +776,107 @@ export const PlayView: React.FC<PlayViewProps> = ({
               className="mt-3.5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-3 text-sm font-semibold text-white transition hover:bg-indigo-400 active:scale-[0.98] disabled:opacity-40"
             >
               <Swords className="h-4 w-4" />
-              Défier ({selectedTargets.length})
+              Lancer le duel ({selectedTargets.length})
             </button>
           </>
         )}
+      </div>
+
+      {/* BONUS & POUVOIRS (ARMURERIE) */}
+      <div className="rounded-2xl border border-zinc-800/90 bg-surface-900 p-4">
+        <div className="mb-3 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Zap className="h-4 w-4 text-indigo-400" />
+            <h3 className="text-sm font-semibold text-white">Bonus de duel</h3>
+          </div>
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
+            <Coins className="h-3 w-3" /> {me.credits}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          {catalog.map((item) => {
+            const count = inv[item.id] || 0;
+            const canAfford = me.credits >= item.cost;
+            return (
+              <div
+                key={item.id}
+                className="flex flex-col justify-between rounded-xl border border-zinc-800/80 bg-surface-950 p-2.5"
+              >
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-300">
+                      <PowerupIcon id={item.id} className="h-4 w-4" />
+                    </span>
+                    <span className="rounded-md bg-zinc-800 px-1.5 py-0.5 text-[10px] font-bold text-zinc-200">
+                      ×{count}
+                    </span>
+                  </div>
+                  <div className="mt-2 text-xs font-semibold text-zinc-100">{item.name}</div>
+                  <p className="mt-0.5 text-[10px] leading-snug text-zinc-500">{item.desc}</p>
+                </div>
+                <button
+                  type="button"
+                  disabled={!canAfford}
+                  onClick={() => buyPowerup(item.id)}
+                  className="mt-2.5 w-full rounded-lg border border-zinc-700 bg-surface-900 py-1.5 text-[11px] font-semibold text-zinc-200 transition hover:border-indigo-500 hover:text-white disabled:opacity-35"
+                >
+                  {item.cost} crédits
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* BADGES & TROPHÉES DÉBLOCABLES */}
+      <div className="rounded-2xl border border-zinc-800/90 bg-surface-900 p-4">
+        <div className="mb-3 flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Award className="h-4 w-4 text-amber-400" />
+            <h3 className="text-sm font-semibold text-white">Badges & Trophées</h3>
+          </div>
+          <span className="text-xs font-medium text-zinc-400">
+            {unlockedBadgesCount}/{me.badgeDetails?.length || 6} débloqués
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2">
+          {(me.badgeDetails || []).map((b) => {
+            const bpct = Math.round((b.progress / Math.max(1, b.target)) * 100);
+            return (
+              <div
+                key={b.id}
+                className={`rounded-xl border p-2.5 transition ${
+                  b.unlocked
+                    ? 'border-indigo-500/40 bg-indigo-500/10'
+                    : 'border-zinc-800/70 bg-surface-950/70 opacity-75'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span
+                    className={`flex h-7 w-7 items-center justify-center rounded-lg ${
+                      b.unlocked ? 'bg-indigo-500 text-white' : 'bg-zinc-800 text-zinc-500'
+                    }`}
+                  >
+                    {b.unlocked ? <BadgeIcon id={b.id} className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                  </span>
+                  <span className="text-[10px] font-semibold tabular-nums text-zinc-400">
+                    {b.progress}/{b.target}
+                  </span>
+                </div>
+                <div className="mt-2 text-xs font-semibold text-zinc-100">{b.name}</div>
+                <div className="text-[10px] text-zinc-500">{b.desc}</div>
+                <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-zinc-800">
+                  <div
+                    className={`h-full rounded-full ${b.unlocked ? 'bg-emerald-400' : 'bg-indigo-500/60'}`}
+                    style={{ width: `${bpct}%` }}
+                  />
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* Collapsible Rules & Categories */}

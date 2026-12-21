@@ -5,6 +5,22 @@ export interface Category {
   placeholder?: string;
 }
 
+export interface BadgeDetail {
+  id: string;
+  name: string;
+  desc: string;
+  unlocked: boolean;
+  progress: number;
+  target: number;
+}
+
+export interface PowerupItem {
+  id: 'autofill' | 'double' | 'extra_time';
+  name: string;
+  desc: string;
+  cost: number;
+}
+
 export interface Player {
   id: string;
   name: string;
@@ -13,6 +29,14 @@ export interface Player {
   totalScore: number;
   wins: number;
   duelsPlayed: number;
+  streak: number;
+  level: number;
+  xp: number;
+  nextLevelXp: number;
+  rankTitle: string;
+  credits: number;
+  inventory: Record<'autofill' | 'double' | 'extra_time', number>;
+  badgeDetails: BadgeDetail[];
   badges: string[];
 }
 
@@ -33,6 +57,7 @@ export interface WordEval {
 
 export interface DuelEvalPlayer {
   total: number;
+  bonusPoints?: number;
   uniqueCount: number;
   details: Record<string, WordEval>;
 }
@@ -58,12 +83,14 @@ export interface DuelSummary {
   winner: (DuelParticipant & { score: number }) | null;
   evaluation: Record<string, DuelEvalPlayer> | null;
   myAnswers?: Record<string, string>;
+  myActivePowerups?: { double?: boolean };
   progress?: Array<{ id: string; name: string; avatar: string; filled: number; total: number }>;
 }
 
 export interface RoomState {
   roomCode: string;
   aiEnabled: boolean;
+  powerupCatalog?: PowerupItem[];
   countdown: { daysLeft: number };
   avatars: string[];
   allCategories: Category[];
