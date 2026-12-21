@@ -2,6 +2,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+let webpush = null;
 const { AVATARS, LETTERS, CATEGORIES } = require('./data/content');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -21,13 +22,77 @@ function loadStore() {
       if (parsed && parsed.version === 5 && parsed.rooms) {
         if (!parsed.accounts) parsed.accounts = {};
         if (!parsed.sessions) parsed.sessions = {};
+        if (!parsed.pushSubscriptions) parsed.pushSubscriptions = {};
         return parsed;
       }
     }
   } catch (err) {
     console.error('Erreur chargement store.json:', err.message);
   }
-  return { version: 5, accounts: {}, sessions: {}, rooms: {} };
+  return { version: 5, accounts: {}, sessions: {}, pushSubscriptions: {}, rooms: {} };
+}
+
+let store = loadStore();
+
+// --- Web Push (VAPID) Setup ---
+let vapidPublicKey = process.env.VAPID_PUBLIC_KEY || '';
+let vapidPrivateKey = process.env.VAPID_PRIVATE_KEY || '';
+
+async function initWebPush() {
+  try {
+    const mod = await import('web-push');
+    webpush = mod.default || mod;
+  } catch (err) {
+    console.warn('web-push indisponible:', err.message);
+    return;
+  }
+
+  if (!vapidPublicKey || !vapidPrivateKey) {
+    if (store.vapid?.publicKey && store.vapid?.privateKey) {
+      vapidPublicKey = store.vapid.publicKey;
+      vapidPrivateKey = store.vapid.privateKey;
+    } else {
+      const keys = webpush.generateVAPIDKeys();
+      vapidPublicKey = keys.publicKey;
+      vapidPrivateKey = keys.privateKey;
+      store.vapid = { publicKey: vapidPublicKey, privateKey: vapidPrivateKey };
+      saveStore();
+    }
+  }
+  try {
+    webpush.setVapidDetails('mailto:petitbac@railway.app', vapidPublicKey, vapidPrivateKey);
+    console.log('🔔 Web Push VAPID prêt');
+  } catch (err) {
+    console.warn('VAPID init warning:', err.message);
+  }
+}
+
+initWebPush();
+
+async function sendPushToPlayers(playerIds, payload) {
+  if (!webpush || !vapidPublicKey) return;
+  const body = JSON.stringify(payload);
+  let changed = false;
+
+  for (const pid of playerIds) {
+    const subs = store.pushSubscriptions?.[pid];
+    if (!Array.isArray(subs) || subs.length === 0) continue;
+    const validSubs = [];
+    for (const sub of subs) {
+      try {
+        await webpush.sendNotification(sub, body);
+        validSubs.push(sub);
+      } catch (err) {
+        if (err && (err.statusCode === 404 || err.statusCode === 410)) {
+          changed = true;
+        } else {
+          validSubs.push(sub);
+        }
+      }
+    }
+    store.pushSubscriptions[pid] = validSubs;
+  }
+  if (changed) saveStore();
 }
 
 function hashPassword(password, salt) {
@@ -61,8 +126,6 @@ function extractToken(req, urlObj, body) {
   if (urlObj && urlObj.searchParams.get('token')) return urlObj.searchParams.get('token');
   return null;
 }
-
-let store = loadStore();
 
 function saveStore() {
   try {
@@ -434,6 +497,11 @@ function startDuelNow(room, duel) {
     number: duel.number,
     participantIds: duel.participantIds
   });
+  sendPushToPlayers(duel.participantIds, {
+    title: `Duel #${duel.number} — Lettre ${duel.letter}`,
+    body: `C'est parti ! Remplis ta liste avec la lettre ${duel.letter}.`,
+    url: `/?room=${encodeURIComponent(room.code)}`
+  });
 }
 
 async function finalizeDuelToReview(room, duel) {
@@ -628,6 +696,10 @@ async function handleApi(req, res, urlObj) {
     return;
   }
 
+  if (req.method === 'GET' && pathname === '/api/push/vapid-public-key') {
+    return sendJson(res, 200, { publicKey: vapidPublicKey || null });
+  }
+
   if (req.method === 'GET' && pathname === '/api/state') {
     const room = getOrCreateRoom(searchParams.get('room'));
     const token = extractToken(req, urlObj, null);
@@ -716,6 +788,28 @@ async function handleApi(req, res, urlObj) {
   }
   const player = room.players[playerId];
 
+  // Push subscription registration
+  if (pathname === '/api/push/subscribe') {
+    const sub = body.subscription;
+    if (!sub || !sub.endpoint || !sub.keys) return sendJson(res, 400, { error: 'Abonnement push invalide.' });
+    if (!store.pushSubscriptions) store.pushSubscriptions = {};
+    const existing = store.pushSubscriptions[playerId] || [];
+    const filtered = existing.filter((s) => s.endpoint !== sub.endpoint);
+    filtered.push(sub);
+    store.pushSubscriptions[playerId] = filtered.slice(-4);
+    saveStore();
+    return sendJson(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/push/unsubscribe') {
+    const endpoint = body.endpoint;
+    if (endpoint && store.pushSubscriptions?.[playerId]) {
+      store.pushSubscriptions[playerId] = store.pushSubscriptions[playerId].filter((s) => s.endpoint !== endpoint);
+      saveStore();
+    }
+    return sendJson(res, 200, { ok: true });
+  }
+
   // Update categories & timer
   if (pathname === '/api/settings') {
     const allIds = getRoomCategories(room).map((c) => c.id);
@@ -793,6 +887,11 @@ async function handleApi(req, res, urlObj) {
     room.duels.push(duel);
     saveStore();
     broadcast(room.code, { type: 'CHALLENGE', duelId: duel.id, challengerName: player.name, targetIds: targets });
+    sendPushToPlayers(targets, {
+      title: 'Nouveau duel Petit Bac',
+      body: `${player.name} te défie en duel dans le salon ${room.code} !`,
+      url: `/?room=${encodeURIComponent(room.code)}`
+    });
     return sendJson(res, 200, { duelId: duel.id, state: buildRoomState(room, playerId) });
   }
 
@@ -871,6 +970,14 @@ async function handleApi(req, res, urlObj) {
       stoppedByName: player.name,
       participantIds: duel.participantIds
     });
+    sendPushToPlayers(
+      duel.participantIds.filter((id) => id !== playerId),
+      {
+        title: `STOP ! ${player.name} a terminé`,
+        body: `Les copies du Duel #${duel.number} ont été remises automatiquement.`,
+        url: `/?room=${encodeURIComponent(room.code)}`
+      }
+    );
 
     setTimeout(() => {
       if (duel.status === 'stopping') finalizeDuelToReview(room, duel);

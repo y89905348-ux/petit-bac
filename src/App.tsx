@@ -24,6 +24,15 @@ import { apiGetState, apiPost, loadSession, saveSession } from './lib/api';
 import { isSoundEnabled, SFX, toggleSound, vibrate } from './lib/sound';
 import type { RoomState, SessionData } from './types';
 
+function urlBase64ToUint8Array(base64String: string): Uint8Array {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = window.atob(base64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
@@ -227,11 +236,48 @@ export const App: React.FC = () => {
     }
   };
 
+  const subscribeWebPush = useCallback(async (sess: SessionData) => {
+    if (!sess.token || !('serviceWorker' in navigator) || !('PushManager' in window)) return false;
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const keyRes = await fetch('/api/push/vapid-public-key');
+      const { publicKey } = await keyRes.json();
+      if (!publicKey) return false;
+
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(publicKey) as unknown as BufferSource
+        });
+      }
+      await apiPost('/api/push/subscribe', sess, { subscription: sub.toJSON() });
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  // Auto-sync Web Push subscription when authenticated and already granted
+  useEffect(() => {
+    if (session.token && 'Notification' in window && Notification.permission === 'granted') {
+      subscribeWebPush(session);
+    }
+  }, [session.token, subscribeWebPush]);
+
   const handleNotifToggle = async () => {
-    if (!('Notification' in window)) return;
+    if (!('Notification' in window)) {
+      toast.error('Notifications non supportées sur ce navigateur');
+      return;
+    }
     const perm = await Notification.requestPermission();
     setNotifPerm(perm);
-    toast(perm === 'granted' ? 'Notifications activées' : 'Notifications désactivées');
+    if (perm === 'granted') {
+      const ok = await subscribeWebPush(session);
+      toast.success(ok ? 'Notifications Push activées (même appli fermée)' : 'Notifications activées');
+    } else {
+      toast('Notifications refusées');
+    }
   };
 
   const handleInstall = async () => {
