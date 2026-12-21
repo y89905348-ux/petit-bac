@@ -370,19 +370,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
       window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
     };
 
-    const handleOverride = async (pid: string, cid: string) => {
-      try {
-        const data = await apiPost('/api/duel/override', session, {
-          duelId: reviewDuel.id,
-          targetPlayerId: pid,
-          categoryId: cid
-        });
-        onStateChange(data.state);
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : 'Erreur');
-      }
-    };
-
     return (
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
         <div className="rounded-2xl border border-zinc-800 bg-gradient-to-b from-indigo-500/15 to-surface-900 p-5 text-center">
@@ -403,30 +390,30 @@ export const PlayView: React.FC<PlayViewProps> = ({
               </p>
             </div>
           )}
-          <div className="mt-5 flex gap-2.5">
+          <div className="mt-5 grid grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={handleRematch}
-              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-400 active:scale-[0.98]"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-400 active:scale-[0.98]"
             >
               <RotateCcw className="h-4 w-4" />
               Revanche
             </button>
             <button
               type="button"
-              onClick={handleShareResult}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-surface-950 px-4 py-2.5 text-sm font-medium text-zinc-200 transition hover:bg-zinc-800"
+              onClick={onClearReview}
+              className="inline-flex items-center justify-center rounded-xl border border-zinc-700 bg-surface-950 px-4 py-2.5 text-sm font-semibold text-zinc-100 transition hover:bg-zinc-800 active:scale-[0.98]"
             >
-              <Share2 className="h-4 w-4" />
-              Partager
+              Accueil
             </button>
           </div>
           <button
             type="button"
-            onClick={onClearReview}
-            className="mt-2.5 w-full rounded-xl py-2 text-xs font-medium text-zinc-400 transition hover:text-zinc-200"
+            onClick={handleShareResult}
+            className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-surface-950/70 py-2 text-xs font-medium text-zinc-300 transition hover:bg-zinc-800"
           >
-            Retour au tableau de bord
+            <Share2 className="h-3.5 w-3.5" />
+            Partager le podium
           </button>
 
           <div className="mt-3 flex flex-wrap justify-center gap-1.5 border-t border-zinc-800/80 pt-3">
@@ -512,16 +499,19 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     ? 'bg-emerald-500/15 text-emerald-300'
                     : cell?.points === 10
                       ? 'bg-amber-500/15 text-amber-300'
-                      : 'bg-rose-500/15 text-rose-300';
+                      : cell?.status === 'empty'
+                        ? 'bg-zinc-800 text-zinc-500'
+                        : 'bg-rose-500/15 text-rose-300';
                 const badgeLbl =
                   cell?.status === 'unique'
                     ? 'Unique +20'
                     : cell?.status === 'duplicate'
                       ? 'Doublon +10'
-                      : cell?.status === 'ai_rejected'
-                        ? 'IA 0'
-                        : 'Refusé 0';
-                const canOverride = Boolean(cell?.raw && cell.status !== 'wrong_letter');
+                      : cell?.status === 'empty'
+                        ? 'Vide · 0'
+                        : cell?.status === 'ai_rejected'
+                          ? 'Hors sujet · 0'
+                          : 'Non valide · 0';
                 return (
                   <div
                     key={p.id}
@@ -534,18 +524,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
                       </div>
                       {cell?.aiNote && <div className="mt-0.5 text-[11px] text-rose-400">{cell.aiNote}</div>}
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${badgeStyle}`}>{badgeLbl}</span>
-                      {canOverride && (
-                        <button
-                          type="button"
-                          onClick={() => handleOverride(p.id, activeCat.id)}
-                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 transition hover:bg-zinc-800 hover:text-white"
-                        >
-                          {cell?.valid ? <X className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
-                        </button>
-                      )}
-                    </div>
+                    <span className={`shrink-0 rounded-md px-2.5 py-1 text-[11px] font-semibold ${badgeStyle}`}>
+                      {badgeLbl}
+                    </span>
                   </div>
                 );
               })}

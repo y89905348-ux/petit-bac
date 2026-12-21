@@ -382,7 +382,10 @@ export const App: React.FC = () => {
               <button
                 key={id}
                 type="button"
-                onClick={() => setTab(id as 'play' | 'shop' | 'trophies' | 'ranking')}
+                onClick={() => {
+                  if (id === 'play') setReviewDuelId(null);
+                  setTab(id as 'play' | 'shop' | 'trophies' | 'ranking');
+                }}
                 className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold transition ${
                   active ? 'text-indigo-400' : 'text-zinc-500 hover:text-zinc-300'
                 }`}
