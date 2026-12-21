@@ -1,0 +1,461 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Toaster, toast } from 'sonner';
+import { motion, AnimatePresence } from 'framer-motion';
+import {
+  Swords,
+  Trophy,
+  History,
+  Bell,
+  Volume2,
+  VolumeX,
+  Link2,
+  Settings,
+  Download,
+  LogOut,
+  X,
+  StopCircle
+} from 'lucide-react';
+import { AuthScreen } from './components/AuthScreen';
+import { PlayView } from './components/PlayView';
+import { RankingView } from './components/RankingView';
+import { DuelsView } from './components/DuelsView';
+import { Avatar } from './components/Avatar';
+import { apiGetState, apiPost, loadSession, saveSession } from './lib/api';
+import { isSoundEnabled, SFX, toggleSound, vibrate } from './lib/sound';
+import type { RoomState, SessionData } from './types';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
+export const App: React.FC = () => {
+  const [session, setSession] = useState<SessionData>(() => loadSession());
+  const [state, setState] = useState<RoomState | null>(null);
+  const [tab, setTab] = useState<'play' | 'ranking' | 'duels'>('play');
+  const [reviewDuelId, setReviewDuelId] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission>(
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'denied'
+  );
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
+  // Overlays (Roulette / STOP)
+  const [roulette, setRoulette] = useState<{ letter: string; number: number; landed: boolean } | null>(null);
+  const [stopOverlay, setStopOverlay] = useState<string | null>(null);
+
+  const liveAnswersRef = useRef<Record<string, string>>({});
+  const autoSubmittedRef = useRef<string | null>(null);
+  const sessionRef = useRef(session);
+  sessionRef.current = session;
+
+  const refreshState = useCallback(async () => {
+    try {
+      const s = sessionRef.current;
+      const fresh = await apiGetState(s);
+      if (!fresh.me && s.token) {
+        const cleared = { ...s, token: null, playerId: null };
+        saveSession(cleared);
+        setSession(cleared);
+      }
+      setState(fresh);
+      return fresh;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  // PWA Service Worker & Install Prompt
+  useEffect(() => {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+    const onPrompt = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onInstalled = () => {
+      setInstallPrompt(null);
+      toast.success("Application installée sur l'écran d'accueil");
+    };
+    window.addEventListener('beforeinstallprompt', onPrompt);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onPrompt);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  // Initial load
+  useEffect(() => {
+    refreshState();
+  }, [refreshState]);
+
+  const runRoulette = useCallback((finalLetter: string, number: number) => {
+    const pool = 'ABCDEFGHIJLMNOPRSTUV';
+    let ticks = 0;
+    setRoulette({ letter: pool[0], number, landed: false });
+    const iv = window.setInterval(() => {
+      ticks++;
+      if (ticks < 13) {
+        SFX.tick();
+        setRoulette({ letter: pool[Math.floor(Math.random() * pool.length)], number, landed: false });
+      } else {
+        window.clearInterval(iv);
+        SFX.land();
+        setRoulette({ letter: finalLetter, number, landed: true });
+        window.setTimeout(() => setRoulette(null), 900);
+      }
+    }, 68);
+  }, []);
+
+  const triggerAutoSubmit = useCallback(async (duelId: string) => {
+    if (autoSubmittedRef.current === duelId) return;
+    autoSubmittedRef.current = duelId;
+    try {
+      const data = await apiPost('/api/duel/autosubmit', sessionRef.current, {
+        duelId,
+        answers: liveAnswersRef.current
+      });
+      setState(data.state);
+    } catch {}
+  }, []);
+
+  // Real-Time SSE Connection
+  useEffect(() => {
+    if (!session.token || !session.room) return;
+    const url = `/api/events?room=${encodeURIComponent(session.room)}&token=${encodeURIComponent(session.token)}`;
+    const es = new EventSource(url);
+
+    es.onmessage = async (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        const myId = sessionRef.current.playerId;
+
+        if (msg.type === 'CHALLENGE' && msg.targetIds?.includes(myId)) {
+          SFX.challenge();
+          vibrate([120, 60, 120]);
+          toast(`${msg.challengerName} te défie en duel`);
+          if ('Notification' in window && Notification.permission === 'granted') {
+            new Notification('Nouveau Duel Petit Bac', {
+              body: `${msg.challengerName} te défie en ligne`,
+              icon: '/icons/icon-192.png'
+            });
+          }
+          await refreshState();
+        } else if (msg.type === 'DUEL_START' && msg.participantIds?.includes(myId)) {
+          autoSubmittedRef.current = null;
+          setReviewDuelId(null);
+          setTab('play');
+          vibrate(100);
+          runRoulette(msg.letter, msg.number);
+          await refreshState();
+        } else if (msg.type === 'DUEL_STOP' && msg.participantIds?.includes(myId)) {
+          SFX.stop();
+          vibrate([200, 80, 200]);
+          setTab('play');
+          setStopOverlay(msg.stoppedByName || 'Un joueur');
+          if (msg.stoppedById !== myId) {
+            await triggerAutoSubmit(msg.duelId);
+          }
+          window.setTimeout(async () => {
+            const fresh = await refreshState();
+            if (!fresh?.activeDuel || fresh.activeDuel.status !== 'stopping') {
+              setStopOverlay(null);
+            }
+          }, 2000);
+        } else if (msg.type === 'DUEL_REVIEW' && msg.participantIds?.includes(myId)) {
+          setStopOverlay(null);
+          setReviewDuelId(msg.duelId);
+          setTab('play');
+          SFX.win();
+          await refreshState();
+        } else if (msg.type === 'PROGRESS' || msg.type === 'STATE' || msg.type === 'PRESENCE') {
+          await refreshState();
+        }
+      } catch {}
+    };
+
+    return () => es.close();
+  }, [session.token, session.room, refreshState, runRoulette, triggerAutoSubmit]);
+
+  const handleAuthenticated = (nextSession: SessionData, nextState: RoomState) => {
+    saveSession(nextSession);
+    setSession(nextSession);
+    setState(nextState);
+    window.history.replaceState({}, '', `/?room=${encodeURIComponent(nextState.roomCode)}`);
+    toast.success(`Bienvenue ${nextSession.name}`);
+  };
+
+  const handleLogout = async () => {
+    setSettingsOpen(false);
+    try { await apiPost('/api/auth/logout', session); } catch {}
+    const cleared = { ...session, token: null, playerId: null };
+    saveSession(cleared);
+    setSession(cleared);
+    setState(null);
+    setReviewDuelId(null);
+    toast('Déconnecté');
+  };
+
+  const handleShareLink = async () => {
+    const code = state?.roomCode || session.room;
+    const url = `${window.location.origin}/?room=${encodeURIComponent(code)}`;
+    if (navigator.share) {
+      try { await navigator.share({ title: 'Petit Bac', text: `Rejoins mon salon ${code}`, url }); return; } catch {}
+    }
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(url);
+      toast.success("Lien d'invitation copié");
+    }
+  };
+
+  const handleStopTriggered = async (duelId: string, answers: Record<string, string>, force: boolean) => {
+    try {
+      const data = await apiPost('/api/duel/stop', session, { duelId, answers, force });
+      setState(data.state);
+      if (data.state.activeDuel?.status === 'stopping') {
+        setStopOverlay(session.name);
+      } else {
+        setStopOverlay(null);
+        setReviewDuelId(duelId);
+        SFX.win();
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erreur');
+    }
+  };
+
+  const handleNotifToggle = async () => {
+    if (!('Notification' in window)) return;
+    const perm = await Notification.requestPermission();
+    setNotifPerm(perm);
+    toast(perm === 'granted' ? 'Notifications activées' : 'Notifications désactivées');
+  };
+
+  const handleInstall = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const res = await installPrompt.userChoice;
+    if (res.outcome === 'accepted') setInstallPrompt(null);
+  };
+
+  // --- Unauthenticated: 3D Splash + Login/Register ---
+  if (!state?.me || !session.token) {
+    return (
+      <>
+        <Toaster theme="dark" position="top-center" richColors />
+        <AuthScreen session={session} onAuthenticated={handleAuthenticated} />
+      </>
+    );
+  }
+
+  const isPlaying = tab === 'play' && state.activeDuel?.status === 'playing';
+
+  return (
+    <div className="mx-auto min-h-dvh max-w-lg bg-surface-950 pb-24 text-zinc-100">
+      <Toaster theme="dark" position="top-center" richColors />
+
+      {/* Top Header */}
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-zinc-800/80 bg-surface-950/90 px-4 backdrop-blur-xl">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500 text-xs font-black text-white">
+            B
+          </div>
+          <span className="text-sm font-bold tracking-tight text-white">Petit Bac</span>
+          <span className="rounded-md border border-zinc-800 bg-surface-900 px-2 py-0.5 text-[11px] font-semibold tracking-wider text-zinc-400">
+            {state.roomCode}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {installPrompt && (
+            <button
+              type="button"
+              onClick={handleInstall}
+              className="flex h-8 w-8 items-center justify-center rounded-lg border border-indigo-500/40 bg-indigo-500/15 text-indigo-300 transition hover:bg-indigo-500/25"
+              title="Installer l'application"
+            >
+              <Download className="h-4 w-4" />
+            </button>
+          )}
+          {'Notification' in window && (
+            <button
+              type="button"
+              onClick={handleNotifToggle}
+              className={`flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 transition hover:bg-zinc-800 ${
+                notifPerm === 'granted' ? 'text-indigo-400' : 'text-zinc-500'
+              }`}
+              title="Notifications"
+            >
+              <Bell className="h-4 w-4" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setSoundOn(toggleSound())}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
+            title={soundOn ? 'Couper le son' : 'Activer le son'}
+          >
+            {soundOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          </button>
+          <button
+            type="button"
+            onClick={handleShareLink}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
+            title="Copier le lien du salon"
+          >
+            <Link2 className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
+            title="Paramètres"
+          >
+            <Settings className="h-4 w-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="px-4 py-4">
+        {tab === 'play' && (
+          <PlayView
+            state={state}
+            session={session}
+            reviewDuelId={reviewDuelId}
+            onClearReview={() => setReviewDuelId(null)}
+            onStateChange={setState}
+            onShareLink={handleShareLink}
+            onStopTriggered={handleStopTriggered}
+            liveAnswersRef={liveAnswersRef}
+          />
+        )}
+        {tab === 'ranking' && <RankingView state={state} />}
+        {tab === 'duels' && <DuelsView state={state} />}
+      </main>
+
+      {/* Clean 3-Tab Bottom Navigation (hidden while actively typing in a duel) */}
+      {!isPlaying && (
+        <nav className="fixed bottom-0 left-1/2 z-30 grid w-full max-w-lg -translate-x-1/2 grid-cols-3 border-t border-zinc-800/80 bg-surface-950/95 px-3 py-2 backdrop-blur-xl">
+          {[
+            { id: 'play', label: 'Jouer', Icon: Swords },
+            { id: 'ranking', label: 'Classement', Icon: Trophy },
+            { id: 'duels', label: 'Duels', Icon: History }
+          ].map(({ id, label, Icon }) => {
+            const active = tab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id as 'play' | 'ranking' | 'duels')}
+                className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold transition ${
+                  active ? 'text-indigo-400' : 'text-zinc-500 hover:text-zinc-300'
+                }`}
+              >
+                <Icon className="h-5 w-5" />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
+
+      {/* Letter Roulette Overlay */}
+      <AnimatePresence>
+        {roulette && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-surface-950/90 backdrop-blur-md"
+          >
+            <motion.div
+              animate={roulette.landed ? { scale: [0.85, 1.12, 1] } : { scale: 1 }}
+              className="flex h-32 w-32 items-center justify-center rounded-3xl bg-indigo-500 text-7xl font-black text-white shadow-2xl shadow-indigo-500/40"
+            >
+              {roulette.letter}
+            </motion.div>
+            <p className="mt-5 text-lg font-bold text-white">Duel #{roulette.number}</p>
+            <p className="mt-1 text-xs text-zinc-400">
+              {roulette.landed ? `Lettre tirée : ${roulette.letter}` : 'Tirage de la lettre...'}
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* STOP Overlay */}
+      <AnimatePresence>
+        {stopOverlay && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-surface-950/90 px-6 text-center backdrop-blur-md"
+          >
+            <div className="flex h-20 w-20 items-center justify-center rounded-full bg-rose-500/20 text-rose-400 ring-1 ring-rose-500/40">
+              <StopCircle className="h-10 w-10" />
+            </div>
+            <h2 className="mt-4 text-2xl font-black tracking-tight text-white">
+              STOP — {stopOverlay}
+            </h2>
+            <p className="mt-1.5 text-sm text-zinc-400">
+              Remise automatique et correction des copies...
+            </p>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Settings Sheet / Modal */}
+      {settingsOpen && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
+          <div className="absolute inset-0 bg-black/75 backdrop-blur-sm" onClick={() => setSettingsOpen(false)} />
+          <div className="relative z-10 w-full max-w-md rounded-t-2xl border border-zinc-800 bg-surface-900 p-5 sm:rounded-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold text-white">Paramètres</h3>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-4 flex items-center gap-3 rounded-xl border border-zinc-800 bg-surface-950 p-3">
+              <Avatar name={state.me.name} size="md" online />
+              <div>
+                <div className="text-sm font-semibold text-white">{state.me.name}</div>
+                <div className="text-xs text-zinc-400">
+                  Salon {state.roomCode} · {state.me.totalScore} pts
+                </div>
+              </div>
+            </div>
+
+            {installPrompt && (
+              <button
+                type="button"
+                onClick={handleInstall}
+                className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 py-2.5 text-sm font-semibold text-white hover:bg-indigo-400"
+              >
+                <Download className="h-4 w-4" />
+                Installer l'application
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-800 bg-surface-950 py-2.5 text-sm font-semibold text-rose-400 transition hover:bg-rose-500/10"
+            >
+              <LogOut className="h-4 w-4" />
+              Se déconnecter
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

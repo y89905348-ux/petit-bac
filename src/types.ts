@@ -1,0 +1,85 @@
+export interface Category {
+  id: string;
+  label: string;
+  emoji?: string;
+  placeholder?: string;
+}
+
+export interface Player {
+  id: string;
+  name: string;
+  avatar: string;
+  online: boolean;
+  totalScore: number;
+  wins: number;
+  duelsPlayed: number;
+  badges: string[];
+}
+
+export interface DuelParticipant {
+  id: string;
+  name: string;
+  avatar: string;
+  score?: number;
+}
+
+export interface WordEval {
+  raw: string;
+  status: 'unique' | 'duplicate' | 'empty' | 'wrong_letter' | 'auto_rejected' | 'ai_rejected' | 'invalid';
+  points: number;
+  valid: boolean;
+  aiNote?: string;
+}
+
+export interface DuelEvalPlayer {
+  total: number;
+  uniqueCount: number;
+  details: Record<string, WordEval>;
+}
+
+export interface DuelSummary {
+  id: string;
+  number: number;
+  status: 'pending' | 'playing' | 'stopping' | 'review' | 'declined';
+  letter: string | null;
+  aiChecked?: boolean;
+  challengerId: string;
+  challengerName: string;
+  participantIds: string[];
+  acceptedIds: string[];
+  participants: DuelParticipant[];
+  categories: Category[];
+  startedAt: number | null;
+  endsAt: number | null;
+  stoppedById: string | null;
+  stoppedByName: string | null;
+  stoppedReason: 'player' | 'timeout' | null;
+  ranking: Array<DuelParticipant & { score: number }>;
+  winner: (DuelParticipant & { score: number }) | null;
+  evaluation: Record<string, DuelEvalPlayer> | null;
+  myAnswers?: Record<string, string>;
+  progress?: Array<{ id: string; name: string; avatar: string; filled: number; total: number }>;
+}
+
+export interface RoomState {
+  roomCode: string;
+  aiEnabled: boolean;
+  countdown: { daysLeft: number };
+  avatars: string[];
+  allCategories: Category[];
+  customCategoryIds: string[];
+  selectedCategories: string[];
+  roundDurationSec: number;
+  me: Player | null;
+  players: Player[];
+  activeDuel: DuelSummary | null;
+  pendingChallenges: DuelSummary[];
+  duelsHistory: DuelSummary[];
+}
+
+export interface SessionData {
+  room: string;
+  token: string | null;
+  playerId: string | null;
+  name: string;
+}

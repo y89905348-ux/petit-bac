@@ -1,0 +1,722 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { motion } from 'framer-motion';
+import {
+  Swords,
+  Clock,
+  Check,
+  X,
+  Plus,
+  SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
+  Share2,
+  RotateCcw,
+  StopCircle,
+  Sparkles,
+  Link2,
+  Trophy
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { Avatar } from './Avatar';
+import { apiPost, formatTimer, normalizeWord } from '../lib/api';
+import type { DuelSummary, RoomState, SessionData } from '../types';
+
+interface PlayViewProps {
+  state: RoomState;
+  session: SessionData;
+  reviewDuelId: string | null;
+  onClearReview: () => void;
+  onStateChange: (next: RoomState) => void;
+  onShareLink: () => void;
+  onStopTriggered: (duelId: string, answers: Record<string, string>, force: boolean) => Promise<void>;
+  liveAnswersRef: React.MutableRefObject<Record<string, string>>;
+}
+
+const TIMER_OPTS = [
+  { v: 0, label: 'Libre' },
+  { v: 60, label: '1 min' },
+  { v: 90, label: '1m30' },
+  { v: 120, label: '2 min' },
+  { v: 180, label: '3 min' }
+];
+
+export const PlayView: React.FC<PlayViewProps> = ({
+  state,
+  session,
+  reviewDuelId,
+  onClearReview,
+  onStateChange,
+  onShareLink,
+  onStopTriggered,
+  liveAnswersRef
+}) => {
+  const [selectedTargets, setSelectedTargets] = useState<string[]>([]);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [customCat, setCustomCat] = useState('');
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [selectedReviewCat, setSelectedReviewCat] = useState<string | null>(null);
+  const [localAnswers, setLocalAnswers] = useState<Record<string, string>>({});
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const draftTimerRef = useRef<number | null>(null);
+
+  const activeDuel = state.activeDuel;
+  const reviewDuel: DuelSummary | null = useMemo(
+    () => (reviewDuelId ? state.duelsHistory.find((d) => d.id === reviewDuelId) || null : null),
+    [reviewDuelId, state.duelsHistory]
+  );
+
+  // Initialize local answers when a new active duel starts
+  useEffect(() => {
+    if (activeDuel?.id) {
+      const initial = activeDuel.myAnswers || {};
+      setLocalAnswers(initial);
+      liveAnswersRef.current = initial;
+    }
+  }, [activeDuel?.id]);
+
+  // Live countdown timer
+  useEffect(() => {
+    if (!activeDuel || activeDuel.status !== 'playing' || !activeDuel.endsAt) {
+      setSecondsLeft(null);
+      return;
+    }
+    const tick = () => {
+      const left = Math.max(0, (activeDuel.endsAt! - Date.now()) / 1000);
+      setSecondsLeft(left);
+    };
+    tick();
+    const iv = window.setInterval(tick, 400);
+    return () => window.clearInterval(iv);
+  }, [activeDuel?.id, activeDuel?.status, activeDuel?.endsAt]);
+
+  // --- MODE 1: ACTIVE DUEL FORM ---
+  if (activeDuel && activeDuel.status === 'playing') {
+    const letter = activeDuel.letter || 'A';
+    const validCount = activeDuel.categories.filter((c) =>
+      normalizeWord(localAnswers[c.id] || '').startsWith(letter)
+    ).length;
+    const allDone = validCount === activeDuel.categories.length;
+    const pct = Math.round((validCount / Math.max(1, activeDuel.categories.length)) * 100);
+
+    const handleInput = (catId: string, val: string) => {
+      const next = { ...localAnswers, [catId]: val };
+      setLocalAnswers(next);
+      liveAnswersRef.current = next;
+      if (draftTimerRef.current) window.clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = window.setTimeout(() => {
+        apiPost('/api/duel/draft', session, { duelId: activeDuel.id, answers: next }).catch(() => {});
+      }, 700);
+    };
+
+    return (
+      <div className="pb-28">
+        {/* Sticky Letter & Progress Header */}
+        <div className="sticky top-14 z-20 mb-4 rounded-2xl border border-zinc-800 bg-surface-900/95 p-3.5 shadow-xl backdrop-blur-md">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-indigo-500 text-2xl font-black text-white shadow-md shadow-indigo-500/30">
+              {letter}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold text-white">
+                  Duel #{activeDuel.number} · Lettre {letter}
+                </span>
+                {secondsLeft !== null && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums ${
+                      secondsLeft <= 15
+                        ? 'bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/40'
+                        : 'bg-zinc-800 text-zinc-300'
+                    }`}
+                  >
+                    <Clock className="h-3 w-3" />
+                    {formatTimer(secondsLeft)}
+                  </span>
+                )}
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+                <div
+                  className="h-full rounded-full bg-indigo-500 transition-all duration-200"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+              {activeDuel.progress && (
+                <div className="no-scrollbar mt-2 flex gap-1.5 overflow-x-auto">
+                  {activeDuel.progress.map((p) => (
+                    <span
+                      key={p.id}
+                      className="shrink-0 rounded-md bg-surface-950 px-2 py-0.5 text-[11px] font-medium text-zinc-400"
+                    >
+                      {p.name} · <strong className="text-zinc-200">{p.filled}/{p.total}</strong>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Category Inputs */}
+        <div className="space-y-2.5 rounded-2xl border border-zinc-800/80 bg-surface-900 p-4">
+          {activeDuel.categories.map((cat) => {
+            const val = localAnswers[cat.id] || '';
+            const norm = normalizeWord(val);
+            const isValid = Boolean(norm && norm.startsWith(letter));
+            const isWrong = Boolean(norm && !norm.startsWith(letter));
+            return (
+              <div key={cat.id}>
+                <div className="mb-1 flex items-center justify-between text-xs">
+                  <label htmlFor={`cat-${cat.id}`} className="font-medium text-zinc-300">
+                    {cat.label}
+                  </label>
+                  {isValid && (
+                    <span className="inline-flex items-center gap-0.5 font-medium text-emerald-400">
+                      <Check className="h-3.5 w-3.5" /> Valide
+                    </span>
+                  )}
+                  {isWrong && (
+                    <span className="font-medium text-rose-400">Doit commencer par {letter}</span>
+                  )}
+                </div>
+                <input
+                  id={`cat-${cat.id}`}
+                  type="text"
+                  maxLength={60}
+                  autoComplete="off"
+                  value={val}
+                  onChange={(e) => handleInput(cat.id, e.target.value)}
+                  placeholder={`${letter}...`}
+                  className={`w-full rounded-xl border bg-surface-950 px-3.5 py-2.5 text-sm text-white placeholder-zinc-600 outline-none transition ${
+                    isValid
+                      ? 'border-emerald-500/50 focus:border-emerald-400'
+                      : isWrong
+                        ? 'border-rose-500/60 focus:border-rose-400'
+                        : 'border-zinc-800 focus:border-indigo-500'
+                  }`}
+                />
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Floating STOP Dock */}
+        <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-lg -translate-x-1/2 border-t border-zinc-800/90 bg-surface-950/95 px-4 py-3 backdrop-blur-xl">
+          <button
+            type="button"
+            onClick={() => onStopTriggered(activeDuel.id, localAnswers, false)}
+            className={`inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3.5 text-sm font-bold text-white transition active:scale-[0.98] ${
+              allDone
+                ? 'bg-rose-500 shadow-lg shadow-rose-500/30 hover:bg-rose-400'
+                : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
+            }`}
+          >
+            <StopCircle className="h-4 w-4" />
+            {allDone
+              ? "STOP — J'ai terminé"
+              : `STOP (${validCount}/${activeDuel.categories.length} valides)`}
+          </button>
+          <button
+            type="button"
+            onClick={() => onStopTriggered(activeDuel.id, localAnswers, true)}
+            className="mt-1.5 w-full text-center text-xs text-zinc-500 underline-offset-2 hover:text-zinc-300 hover:underline"
+          >
+            Arrêter même si la liste est incomplète
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // --- MODE 2: DUEL REVIEW (COMPACT & CLEAN) ---
+  if (reviewDuel) {
+    const winner = reviewDuel.winner;
+    const activeCatId =
+      selectedReviewCat && reviewDuel.categories.some((c) => c.id === selectedReviewCat)
+        ? selectedReviewCat
+        : reviewDuel.categories[0]?.id || null;
+    const activeCat = reviewDuel.categories.find((c) => c.id === activeCatId);
+
+    const handleRematch = async () => {
+      const oppIds = reviewDuel.participantIds.filter((id) => id !== state.me?.id);
+      if (!oppIds.length) { onClearReview(); return; }
+      try {
+        const data = await apiPost('/api/duel/challenge', session, { targetIds: oppIds });
+        onStateChange(data.state);
+        onClearReview();
+        toast.success('Revanche envoyée');
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Erreur');
+      }
+    };
+
+    const handleShareResult = () => {
+      const lines = [
+        `Petit Bac — Duel #${reviewDuel.number} (Lettre ${reviewDuel.letter})`,
+        ...reviewDuel.ranking.map((p, i) => `#${i + 1} ${p.name} : ${p.score} pts`),
+        '',
+        `Rejoins le salon : ${window.location.origin}/?room=${encodeURIComponent(state.roomCode)}`
+      ];
+      const text = lines.join('\n');
+      if (navigator.share) {
+        navigator.share({ title: 'Petit Bac', text }).catch(() => {});
+        return;
+      }
+      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+    };
+
+    const handleOverride = async (pid: string, cid: string) => {
+      try {
+        const data = await apiPost('/api/duel/override', session, {
+          duelId: reviewDuel.id,
+          targetPlayerId: pid,
+          categoryId: cid
+        });
+        onStateChange(data.state);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Erreur');
+      }
+    };
+
+    return (
+      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
+        <div className="rounded-2xl border border-zinc-800 bg-gradient-to-b from-indigo-500/10 to-surface-900 p-5 text-center">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/10 px-3 py-1 text-xs font-medium text-indigo-300">
+            <Trophy className="h-3.5 w-3.5" />
+            Duel #{reviewDuel.number} · Lettre {reviewDuel.letter}
+            {reviewDuel.aiChecked && ' · Vérifié IA'}
+          </div>
+          {winner && (
+            <div className="mt-4 flex flex-col items-center">
+              <Avatar name={winner.name} size="lg" />
+              <h2 className="mt-3 text-xl font-bold text-white">{winner.name} remporte le duel</h2>
+              <p className="mt-1 text-xs text-zinc-400">
+                {reviewDuel.stoppedReason === 'timeout'
+                  ? 'Fin au chronomètre'
+                  : `STOP déclenché par ${reviewDuel.stoppedByName}`}{' '}
+                · {winner.score} pts
+              </p>
+            </div>
+          )}
+          <div className="mt-5 flex gap-2.5">
+            <button
+              type="button"
+              onClick={handleRematch}
+              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-400 active:scale-[0.98]"
+            >
+              <RotateCcw className="h-4 w-4" />
+              Revanche
+            </button>
+            <button
+              type="button"
+              onClick={handleShareResult}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-zinc-800 bg-surface-950 px-4 py-2.5 text-sm font-medium text-zinc-200 transition hover:bg-zinc-800"
+            >
+              <Share2 className="h-4 w-4" />
+              Partager
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={onClearReview}
+            className="mt-2.5 w-full rounded-xl py-2 text-xs font-medium text-zinc-400 transition hover:text-zinc-200"
+          >
+            Retour au salon
+          </button>
+        </div>
+
+        {/* Compact Round Ranking */}
+        <div className="rounded-2xl border border-zinc-800/80 bg-surface-900 p-4">
+          <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+            Scores du duel
+          </h3>
+          <div className="space-y-2">
+            {reviewDuel.ranking.map((p, i) => (
+              <div
+                key={p.id}
+                className={`flex items-center justify-between rounded-xl border px-3 py-2.5 ${
+                  p.id === state.me?.id
+                    ? 'border-indigo-500/40 bg-indigo-500/10'
+                    : 'border-zinc-800/70 bg-surface-950'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="w-5 text-xs font-bold text-zinc-500">#{i + 1}</span>
+                  <Avatar name={p.name} size="sm" />
+                  <span className="text-sm font-medium text-zinc-100">{p.name}</span>
+                </div>
+                <span className="text-sm font-bold tabular-nums text-indigo-300">{p.score} pts</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Collapsible Answers Review (1 category at a time) */}
+        <button
+          type="button"
+          onClick={() => setReviewOpen((v) => !v)}
+          className="flex w-full items-center justify-between rounded-2xl border border-zinc-800 bg-surface-900 px-4 py-3.5 text-sm font-semibold text-zinc-200 transition hover:border-zinc-700"
+        >
+          <span>Détail de la correction</span>
+          {reviewOpen ? <ChevronUp className="h-4 w-4 text-zinc-400" /> : <ChevronDown className="h-4 w-4 text-zinc-400" />}
+        </button>
+
+        {reviewOpen && activeCat && (
+          <div className="rounded-2xl border border-zinc-800 bg-surface-900 p-4">
+            <div className="no-scrollbar mb-3 flex gap-1.5 overflow-x-auto pb-1">
+              {reviewDuel.categories.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setSelectedReviewCat(c.id)}
+                  className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                    c.id === activeCat.id
+                      ? 'bg-indigo-500 text-white'
+                      : 'border border-zinc-800 bg-surface-950 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+            <div className="space-y-2">
+              {reviewDuel.participants.map((p) => {
+                const cell = reviewDuel.evaluation?.[p.id]?.details?.[activeCat.id];
+                const badgeStyle =
+                  cell?.points === 20
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : cell?.points === 10
+                      ? 'bg-amber-500/15 text-amber-300'
+                      : 'bg-rose-500/15 text-rose-300';
+                const badgeLbl =
+                  cell?.status === 'unique'
+                    ? 'Unique +20'
+                    : cell?.status === 'duplicate'
+                      ? 'Doublon +10'
+                      : cell?.status === 'ai_rejected'
+                        ? 'IA 0'
+                        : 'Refusé 0';
+                const canOverride = Boolean(cell?.raw && cell.status !== 'wrong_letter');
+                return (
+                  <div
+                    key={p.id}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-zinc-800/70 bg-surface-950 px-3 py-2.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[11px] font-medium text-zinc-500">{p.name}</div>
+                      <div
+                        className={`truncate text-sm font-semibold ${
+                          !cell?.valid ? 'text-zinc-500 line-through' : 'text-zinc-100'
+                        }`}
+                      >
+                        {cell?.raw || '—'}
+                      </div>
+                      {cell?.aiNote && (
+                        <div className="mt-0.5 text-[11px] text-rose-400">{cell.aiNote}</div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${badgeStyle}`}>
+                        {badgeLbl}
+                      </span>
+                      {canOverride && (
+                        <button
+                          type="button"
+                          onClick={() => handleOverride(p.id, activeCat.id)}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 transition hover:bg-zinc-800 hover:text-white"
+                          title={cell?.valid ? 'Invalider ce mot' : 'Valider ce mot'}
+                        >
+                          {cell?.valid ? <X className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+      </motion.div>
+    );
+  }
+
+  // --- MODE 3: LOBBY (CHALLENGE ONLINE PLAYERS) ---
+  const others = state.players.filter((p) => p.id !== state.me?.id);
+  const onlineCount = others.filter((p) => p.online).length;
+
+  const toggleTarget = (id: string) => {
+    setSelectedTargets((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  const launchDuel = async () => {
+    try {
+      const data = await apiPost('/api/duel/challenge', session, { targetIds: selectedTargets });
+      setSelectedTargets([]);
+      onStateChange(data.state);
+      toast.success('Défi envoyé');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erreur');
+    }
+  };
+
+  const respondDuel = async (duelId: string, accept: boolean) => {
+    try {
+      const data = await apiPost('/api/duel/respond', session, { duelId, accept });
+      onStateChange(data.state);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erreur');
+    }
+  };
+
+  const startNowDuel = async (duelId: string) => {
+    try {
+      const data = await apiPost('/api/duel/start-now', session, { duelId });
+      onStateChange(data.state);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erreur');
+    }
+  };
+
+  const updateSettings = async (payload: Record<string, unknown>) => {
+    try {
+      const data = await apiPost('/api/settings', session, payload);
+      onStateChange(data.state);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erreur');
+    }
+  };
+
+  const addCustomCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!customCat.trim()) return;
+    try {
+      const data = await apiPost('/api/categories/custom', session, { label: customCat.trim() });
+      setCustomCat('');
+      onStateChange(data.state);
+      toast.success('Catégorie ajoutée');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Erreur');
+    }
+  };
+
+  return (
+    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
+      {/* Pending Challenges */}
+      {state.pendingChallenges.map((ch) => {
+        const iAccepted = ch.acceptedIds.includes(state.me?.id || '');
+        const isChallenger = ch.challengerId === state.me?.id;
+        return (
+          <div
+            key={ch.id}
+            className="rounded-2xl border border-indigo-500/40 bg-indigo-500/10 p-4"
+          >
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-indigo-300">
+                <Swords className="h-3.5 w-3.5" /> Défi en attente
+              </span>
+              <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-[11px] font-semibold text-indigo-200">
+                {ch.acceptedIds.length}/{ch.participants.length} prêts
+              </span>
+            </div>
+            <p className="mt-2 text-sm font-semibold text-white">
+              {ch.participants.map((p) => p.name).join(' vs ')}
+            </p>
+            {!iAccepted ? (
+              <div className="mt-3 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => respondDuel(ch.id, true)}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-500 py-2.5 text-xs font-semibold text-white transition hover:bg-indigo-400"
+                >
+                  <Check className="h-4 w-4" /> Accepter le duel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => respondDuel(ch.id, false)}
+                  className="inline-flex items-center justify-center rounded-xl border border-zinc-700 px-3.5 py-2.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
+                  aria-label="Refuser"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            ) : isChallenger && ch.acceptedIds.length >= 2 ? (
+              <button
+                type="button"
+                onClick={() => startNowDuel(ch.id)}
+                className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-500 py-2.5 text-xs font-semibold text-white hover:bg-indigo-400"
+              >
+                <Sparkles className="h-3.5 w-3.5" /> Démarrer maintenant
+              </button>
+            ) : (
+              <p className="mt-2 text-xs text-zinc-400">
+                En attente de confirmation de ton adversaire...
+              </p>
+            )}
+          </div>
+        );
+      })}
+
+      {/* Challenge Online Players Card */}
+      <div className="rounded-2xl border border-zinc-800/90 bg-surface-900 p-4">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-white">Lancer un duel</h2>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            {onlineCount} en ligne
+          </span>
+        </div>
+
+        {others.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-zinc-800 bg-surface-950/60 px-4 py-7 text-center">
+            <p className="text-sm font-medium text-zinc-300">Aucun autre joueur dans le salon</p>
+            <p className="mt-1 text-xs text-zinc-500">
+              Partage le lien du salon <strong className="text-zinc-300">{state.roomCode}</strong> pour défier tes amis.
+            </p>
+            <button
+              type="button"
+              onClick={onShareLink}
+              className="mt-4 inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-indigo-400"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              Copier le lien d'invitation
+            </button>
+          </div>
+        ) : (
+          <>
+            <p className="mb-3 text-xs text-zinc-400">
+              Sélectionne un ou plusieurs joueurs. Dès qu'ils acceptent, le système tire la lettre.
+            </p>
+            <div className="space-y-2">
+              {others.map((p) => {
+                const sel = selectedTargets.includes(p.id);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => toggleTarget(p.id)}
+                    className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-left transition ${
+                      sel
+                        ? 'border-indigo-500 bg-indigo-500/10'
+                        : 'border-zinc-800/80 bg-surface-950 hover:border-zinc-700'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <Avatar name={p.name} size="sm" online={p.online} />
+                      <div>
+                        <div className="text-sm font-semibold text-zinc-100">{p.name}</div>
+                        <div className="text-[11px] text-zinc-500">
+                          {p.online ? 'En ligne' : 'Hors ligne'} · {p.totalScore} pts
+                        </div>
+                      </div>
+                    </div>
+                    <span
+                      className={`flex h-6 w-6 items-center justify-center rounded-full border transition ${
+                        sel
+                          ? 'border-indigo-500 bg-indigo-500 text-white'
+                          : 'border-zinc-700 text-transparent'
+                      }`}
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              disabled={selectedTargets.length === 0}
+              onClick={launchDuel}
+              className="mt-3.5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-3 text-sm font-semibold text-white transition hover:bg-indigo-400 active:scale-[0.98] disabled:opacity-40"
+            >
+              <Swords className="h-4 w-4" />
+              Défier ({selectedTargets.length})
+            </button>
+          </>
+        )}
+      </div>
+
+      {/* Collapsible Rules & Categories */}
+      <button
+        type="button"
+        onClick={() => setRulesOpen((v) => !v)}
+        className="flex w-full items-center justify-between rounded-2xl border border-zinc-800/90 bg-surface-900 px-4 py-3.5 text-xs font-semibold text-zinc-300 transition hover:border-zinc-700"
+      >
+        <span className="inline-flex items-center gap-2">
+          <SlidersHorizontal className="h-4 w-4 text-zinc-400" />
+          Catégories ({state.selectedCategories.length}) · Chrono ({state.roundDurationSec === 0 ? 'Libre' : formatTimer(state.roundDurationSec)})
+        </span>
+        {rulesOpen ? <ChevronUp className="h-4 w-4 text-zinc-500" /> : <ChevronDown className="h-4 w-4 text-zinc-500" />}
+      </button>
+
+      {rulesOpen && (
+        <div className="space-y-4 rounded-2xl border border-zinc-800/90 bg-surface-900 p-4">
+          <div>
+            <div className="mb-2 text-xs font-semibold text-zinc-400">Chronomètre</div>
+            <div className="grid grid-cols-5 gap-1.5">
+              {TIMER_OPTS.map((t) => (
+                <button
+                  key={t.v}
+                  type="button"
+                  onClick={() => updateSettings({ roundDurationSec: t.v })}
+                  className={`rounded-lg border py-2 text-xs font-semibold transition ${
+                    state.roundDurationSec === t.v
+                      ? 'border-indigo-500 bg-indigo-500/15 text-indigo-300'
+                      : 'border-zinc-800 bg-surface-950 text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="mb-2 text-xs font-semibold text-zinc-400">Catégories actives</div>
+            <div className="flex flex-wrap gap-1.5">
+              {state.allCategories.map((c) => {
+                const active = state.selectedCategories.includes(c.id);
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => {
+                      const next = active
+                        ? state.selectedCategories.filter((id) => id !== c.id)
+                        : [...state.selectedCategories, c.id];
+                      updateSettings({ categories: next });
+                    }}
+                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                      active
+                        ? 'border-indigo-500/60 bg-indigo-500/15 text-indigo-200'
+                        : 'border-zinc-800 bg-surface-950 text-zinc-500 hover:text-zinc-300'
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <form onSubmit={addCustomCategory} className="mt-3 flex gap-2">
+              <input
+                type="text"
+                maxLength={32}
+                value={customCat}
+                onChange={(e) => setCustomCat(e.target.value)}
+                placeholder="Nouvelle catégorie (ex: Série Netflix)"
+                className="flex-1 rounded-xl border border-zinc-800 bg-surface-950 px-3 py-2 text-xs text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1 rounded-xl bg-zinc-800 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-700"
+              >
+                <Plus className="h-3.5 w-3.5" /> Ajouter
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </motion.div>
+  );
+};
