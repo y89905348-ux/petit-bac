@@ -97,16 +97,143 @@ html, body {
 .fx-title { margin-top: 16px; font-size: 22px; font-weight: 900; }
 .fx-sub { margin-top: 6px; font-size: 14px; color: var(--muted); }
 
-/* Onboarding */
-.onboarding { min-height: 100dvh; display: flex; align-items: center; justify-content: center; padding: 18px; }
+/* 3D Cinematic Welcome (Subway Surfers Vibe) */
+.onboarding {
+  position: relative;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  overflow: hidden;
+}
+
+.cinematic-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+}
+
+.splash-hero {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 420px;
+  min-height: 82dvh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  text-align: center;
+  padding: 28px 10px 24px;
+}
+
+@keyframes float3D {
+  0%, 100% { transform: perspective(700px) rotateX(8deg) rotateY(-5deg) translateY(0); }
+  50% { transform: perspective(700px) rotateX(3deg) rotateY(5deg) translateY(-10px); }
+}
+
+@keyframes playBounce {
+  0%, 100% { transform: scale(1); box-shadow: 0 8px 0 #b45309, 0 14px 36px rgba(251, 191, 36, 0.55); }
+  50% { transform: scale(1.05); box-shadow: 0 10px 0 #b45309, 0 18px 46px rgba(244, 63, 94, 0.7); }
+}
+
+.logo-3d-wrap {
+  animation: float3D 3.2s ease-in-out infinite;
+}
+
+.logo-3d-kicker {
+  display: inline-block;
+  background: rgba(11, 17, 32, 0.72);
+  border: 1px solid rgba(251, 191, 36, 0.6);
+  color: #fde047;
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  padding: 6px 14px;
+  border-radius: 999px;
+  backdrop-filter: blur(8px);
+  margin-bottom: 12px;
+}
+
+.logo-3d-title {
+  font-size: clamp(46px, 13vw, 68px);
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  line-height: 0.96;
+  color: #fde047;
+  text-transform: uppercase;
+  text-shadow:
+    0 2px 0 #f59e0b,
+    0 4px 0 #d97706,
+    0 6px 0 #b45309,
+    0 8px 0 #7c2d12,
+    0 14px 28px rgba(0, 0, 0, 0.75);
+}
+
+.logo-3d-sub {
+  margin-top: 12px;
+  font-size: 14px;
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.85);
+}
+
+.splash-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: center;
+}
+
+.btn-arcade-play {
+  width: 100%;
+  max-width: 280px;
+  border: 3px solid #fef08a;
+  border-radius: 20px;
+  padding: 16px 24px;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  color: #161105;
+  background: linear-gradient(180deg, #fde047 0%, #f59e0b 100%);
+  cursor: pointer;
+  font-family: inherit;
+  animation: playBounce 1.8s ease-in-out infinite;
+}
+.btn-arcade-play:active { transform: translateY(4px) scale(0.97); }
+
+.btn-arcade-sub {
+  background: rgba(11, 17, 32, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #fff;
+  font-size: 13.5px;
+  font-weight: 800;
+  padding: 10px 18px;
+  border-radius: 999px;
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+  font-family: inherit;
+}
+
 .onboarding-card {
+  position: relative;
+  z-index: 2;
   width: 100%;
   max-width: 410px;
   background: var(--surface);
-  border: 1px solid rgba(251, 191, 36, 0.28);
+  border: 1px solid rgba(251, 191, 36, 0.35);
   border-radius: 24px;
-  padding: 26px 20px;
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.45);
+  padding: 22px 20px;
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.65);
+}
+
+.glass-card {
+  background: rgba(19, 28, 49, 0.86);
+  backdrop-filter: blur(14px);
 }
 .badge-pill {
   display: inline-block;

@@ -11,16 +11,36 @@
   <link rel="apple-touch-icon" href="/icons/icon-192.png" />
   <title>Le Petit Bac 🎓</title>
   <link rel="manifest" href="/manifest.json" />
-  <link rel="stylesheet" href="/styles.css?v=11" />
+  <link rel="stylesheet" href="/styles.css?v=12" />
 </head>
 <body>
   <div id="confettiLayer" class="fx-layer" aria-hidden="true"></div>
   <div id="fxOverlay" class="fx-overlay hidden" aria-hidden="true"></div>
 
-  <!-- Auth Screen (Connexion / Inscription) -->
+  <!-- Auth & 3D Cinematic Welcome Screen -->
   <div id="onboarding" class="onboarding hidden">
-    <div class="onboarding-card anim-pop">
-      <div class="badge-pill">🎓 LE PETIT BAC · DUELS EN LIGNE</div>
+    <canvas id="cinematic3d" class="cinematic-canvas" aria-hidden="true"></canvas>
+
+    <!-- 3D Arcade Splash Hero -->
+    <div id="splashHero" class="splash-hero">
+      <div class="logo-3d-wrap">
+        <div class="logo-3d-kicker">⚡ ÉDITION FÊTES · DUELS EN LIGNE</div>
+        <div class="logo-3d-title">PETIT BAC</div>
+        <div class="logo-3d-sub">Trouve vite · Clique STOP ! · Domine tes potes</div>
+      </div>
+
+      <div class="splash-actions">
+        <button id="splashPlayBtn" type="button" class="btn-arcade-play">▶ JOUER</button>
+        <button id="splashRegisterBtn" type="button" class="btn-arcade-sub">✨ Créer un compte gratuit</button>
+      </div>
+    </div>
+
+    <!-- Frosted-glass Login / Register Card -->
+    <div id="authCard" class="onboarding-card glass-card anim-pop hidden">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <div class="badge-pill" style="margin:0;">🎓 LE PETIT BAC</div>
+        <button id="backToSplashBtn" type="button" class="icon-btn" title="Retour 3D" aria-label="Retour">✕</button>
+      </div>
       <h1 id="authHeading">Connexion</h1>
       <p class="subtitle">Connecte-toi pour retrouver tes points et défier tes amis en direct.</p>
 
@@ -129,6 +149,7 @@
 
   <div id="toast" class="toast hidden"></div>
 
-  <script src="/app.js?v=11"></script>
+  <script src="/cinematic3d.js?v=12"></script>
+  <script src="/app.js?v=12"></script>
 </body>
 </html>

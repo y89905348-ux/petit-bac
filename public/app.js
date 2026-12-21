@@ -326,10 +326,12 @@
     if (state && state.me) {
       onb.classList.add('hidden');
       shell.classList.remove('hidden');
+      window.PetitBac3D?.stop();
       return;
     }
     onb.classList.remove('hidden');
     shell.classList.add('hidden');
+    window.PetitBac3D?.start();
 
     const nameIn = document.getElementById('authName');
     const roomIn = document.getElementById('authRoom');
@@ -1013,6 +1015,21 @@
     updateSoundBtn();
     if (soundEnabled) SFX.tick();
     showToast(soundEnabled ? '🔊 Sons activés' : '🔇 Sons coupés');
+  });
+
+  function openAuthCard(mode) {
+    authMode = mode;
+    updateAuthModeUI();
+    document.getElementById('splashHero')?.classList.add('hidden');
+    document.getElementById('authCard')?.classList.remove('hidden');
+    SFX.tick();
+  }
+
+  document.getElementById('splashPlayBtn')?.addEventListener('click', () => openAuthCard('login'));
+  document.getElementById('splashRegisterBtn')?.addEventListener('click', () => openAuthCard('register'));
+  document.getElementById('backToSplashBtn')?.addEventListener('click', () => {
+    document.getElementById('authCard')?.classList.add('hidden');
+    document.getElementById('splashHero')?.classList.remove('hidden');
   });
 
   document.querySelectorAll('[data-auth-mode]').forEach((btn) => {

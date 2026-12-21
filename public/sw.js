@@ -1,9 +1,10 @@
-const CACHE_NAME = 'petit-bac-pwa-v11';
+const CACHE_NAME = 'petit-bac-pwa-v12';
 const ASSETS = [
   '/',
   '/index.html',
-  '/styles.css?v=11',
-  '/app.js?v=11',
+  '/styles.css?v=12',
+  '/cinematic3d.js?v=12',
+  '/app.js?v=12',
   '/manifest.json',
   '/icons/icon-192.png',
   '/icons/icon-512.png'
