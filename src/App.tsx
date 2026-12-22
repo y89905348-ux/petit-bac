@@ -258,12 +258,14 @@ export const App: React.FC = () => {
               setStopOverlay(null);
             }
           }, 2000);
-        } else if (msg.type === 'DUEL_REVIEW' && msg.participantIds?.includes(myId)) {
-          setStopOverlay(null);
-          setReviewDuelId(msg.duelId);
-          setTab('play');
-          SFX.win();
-          pushInAppNotif('Duel terminé', 'Les résultats et points sont disponibles');
+        } else if (msg.type === 'DUEL_REVIEW') {
+          if (msg.participantIds?.includes(myId)) {
+            setStopOverlay(null);
+            setReviewDuelId(msg.duelId);
+            setTab('play');
+            SFX.win();
+            pushInAppNotif('Duel terminé', 'Les résultats et points sont disponibles');
+          }
           await refreshState();
         } else if (msg.type === 'DUEL_CANCELLED' && msg.participantIds?.includes(myId)) {
           setStopOverlay(null);

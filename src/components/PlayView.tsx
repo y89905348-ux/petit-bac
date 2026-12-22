@@ -1121,18 +1121,30 @@ export const PlayView: React.FC<PlayViewProps> = ({
         )}
       </div>
 
-      {/* SPECTATOR MODAL */}
+      {/* SPECTATOR MODAL (stays open on duel finish to reveal the winner!) */}
       {(() => {
-        const spec = spectatingId ? (state.liveDuels || []).find((d) => d.id === spectatingId) : null;
+        const liveSpec = spectatingId ? (state.liveDuels || []).find((d) => d.id === spectatingId) : null;
+        const doneSpec = !liveSpec && spectatingId ? state.duelsHistory.find((d) => d.id === spectatingId) : null;
+        const spec = liveSpec || doneSpec;
         if (!spec) return null;
+        const isFinished = spec.status === 'review';
         return (
-          <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
+          <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-4">
             <div className="absolute inset-0 bg-black/75 backdrop-blur-sm" onClick={() => setSpectatingId(null)} />
             <div className="relative z-10 w-full max-w-md rounded-t-2xl border border-zinc-800 bg-surface-900 p-5 sm:rounded-2xl">
               <div className="flex items-center justify-between">
-                <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-rose-400">
-                  <Radio className="h-3.5 w-3.5 animate-pulse" />
-                  Spectateur · {spec.mode === 'country' ? `Duel Pays #${spec.number}` : `Petit Bac #${spec.number}`}
+                <span
+                  className={`inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider ${
+                    isFinished ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                >
+                  {isFinished ? (
+                    <Trophy className="h-3.5 w-3.5" />
+                  ) : (
+                    <Radio className="h-3.5 w-3.5 animate-pulse" />
+                  )}
+                  {isFinished ? 'Duel terminé' : 'Spectateur'} ·{' '}
+                  {spec.mode === 'country' ? `Duel Pays #${spec.number}` : `Petit Bac #${spec.number}`}
                 </span>
                 <button
                   type="button"
@@ -1143,41 +1155,121 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 </button>
               </div>
 
-              <h3 className="mt-2 text-base font-bold text-white">
-                {spec.participants.map((p) => p.name).join(' vs ')}
-              </h3>
-
-              {spec.mode === 'country' ? (
-                <div className="mt-4 space-y-3">
-                  {spec.status === 'picking' ? (
-                    <p className="text-xs text-zinc-400">Les joueurs choisissent leur pays secret...</p>
-                  ) : (
-                    (spec.spectatorSides || []).map((side) => (
-                      <div key={side.id} className="rounded-xl border border-zinc-800 bg-surface-950 p-3">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-semibold text-zinc-100">
-                            {side.name} {spec.turnPlayerId === side.id ? '(à son tour)' : ''}
-                          </span>
-                          <span className="text-rose-400">{side.errors}/{side.maxErrors} err.</span>
+              {isFinished ? (
+                <div className="mt-4 space-y-4">
+                  <div className="rounded-2xl border border-indigo-500/30 bg-gradient-to-b from-indigo-500/15 to-surface-950 p-4 text-center">
+                    {spec.winner ? (
+                      <div className="flex flex-col items-center">
+                        <div className="rounded-full p-1 ring-2 ring-amber-400/60">
+                          <Avatar name={spec.winner.name} size="lg" />
                         </div>
-                        <div className="mt-2 flex flex-wrap gap-1">
-                          {side.maskedTarget.map((ch, i) => (
-                            <span
-                              key={i}
-                              className={`flex h-7 w-6 items-center justify-center rounded border text-xs font-bold ${
-                                ch ? 'border-indigo-500/50 bg-indigo-500/20 text-white' : 'border-zinc-800 bg-surface-900 text-zinc-600'
-                              }`}
-                            >
-                              {ch || ''}
-                            </span>
-                          ))}
-                        </div>
+                        <h3 className="mt-2.5 text-lg font-bold text-white">
+                          {spec.winner.name} remporte le duel !
+                        </h3>
+                        <p className="mt-0.5 text-xs text-zinc-400">
+                          {spec.mode === 'country'
+                            ? spec.countryEndReason === 'forfeit'
+                              ? 'Victoire par abandon'
+                              : spec.countryEndReason === 'max_errors'
+                                ? 'Adversaire éliminé (7 erreurs)'
+                                : 'Pays adverse reconstruit'
+                            : `Lettre ${spec.letter} · ${spec.winner.score} pts`}
+                        </p>
                       </div>
-                    ))
+                    ) : (
+                      <h3 className="text-base font-bold text-white">Égalité parfaite !</h3>
+                    )}
+                  </div>
+
+                  {spec.mode === 'country' && spec.revealedCountries ? (
+                    <div className="space-y-1.5">
+                      {spec.participants.map((p) => (
+                        <div
+                          key={p.id}
+                          className="flex items-center justify-between rounded-xl border border-zinc-800 bg-surface-950 px-3 py-2 text-xs"
+                        >
+                          <span className="font-semibold text-zinc-200">{p.name}</span>
+                          <span className="font-mono font-bold text-indigo-300">
+                            {spec.revealedCountries?.[p.id] || '—'}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {spec.ranking.map((p, i) => (
+                        <div
+                          key={p.id}
+                          className="flex items-center justify-between rounded-xl border border-zinc-800 bg-surface-950 px-3 py-2 text-xs"
+                        >
+                          <span className="font-semibold text-zinc-200">
+                            #{i + 1} {p.name}
+                          </span>
+                          <span className="font-mono font-bold text-indigo-300">{p.score} pts</span>
+                        </div>
+                      ))}
+                    </div>
                   )}
+
+                  <div className="flex flex-wrap justify-center gap-1.5">
+                    {['Bien joué !', 'Chaud !', 'Incroyable !'].map((lbl) => (
+                      <button
+                        key={lbl}
+                        type="button"
+                        onClick={() => sendReaction(lbl)}
+                        className="inline-flex items-center gap-1 rounded-full border border-zinc-800 bg-surface-950 px-3 py-1.5 text-[11px] font-medium text-zinc-300 hover:border-indigo-500/50 hover:text-white"
+                      >
+                        <MessageSquare className="h-3 w-3 text-indigo-400" />
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setSpectatingId(null)}
+                    className="w-full rounded-xl bg-indigo-500 py-2.5 text-xs font-bold text-white hover:bg-indigo-400"
+                  >
+                    Fermer
+                  </button>
                 </div>
               ) : (
-                <div className="mt-4 space-y-2.5">
+                <>
+                  <h3 className="mt-2 text-base font-bold text-white">
+                    {spec.participants.map((p) => p.name).join(' vs ')}
+                  </h3>
+
+                  {spec.mode === 'country' ? (
+                    <div className="mt-4 space-y-3">
+                      {spec.status === 'picking' ? (
+                        <p className="text-xs text-zinc-400">Les joueurs choisissent leur pays secret...</p>
+                      ) : (
+                        (spec.spectatorSides || []).map((side) => (
+                          <div key={side.id} className="rounded-xl border border-zinc-800 bg-surface-950 p-3">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold text-zinc-100">
+                                {side.name} {spec.turnPlayerId === side.id ? '(à son tour)' : ''}
+                              </span>
+                              <span className="text-rose-400">{side.errors}/{side.maxErrors} err.</span>
+                            </div>
+                            <div className="mt-2 flex flex-wrap gap-1">
+                              {side.maskedTarget.map((ch, i) => (
+                                <span
+                                  key={i}
+                                  className={`flex h-7 w-6 items-center justify-center rounded border text-xs font-bold ${
+                                    ch ? 'border-indigo-500/50 bg-indigo-500/20 text-white' : 'border-zinc-800 bg-surface-900 text-zinc-600'
+                                  }`}
+                                >
+                                  {ch || ''}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  ) : (
+                    <div className="mt-4 space-y-2.5">
                   <div className="text-xs text-zinc-400">
                     Lettre en cours : <strong className="text-indigo-300">{spec.letter}</strong>
                   </div>
@@ -1198,18 +1290,20 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 </div>
               )}
 
-              <div className="mt-4 flex flex-wrap gap-1.5 border-t border-zinc-800 pt-3">
-                {['Bien joué !', 'Chaud !', 'Incroyable !'].map((lbl) => (
-                  <button
-                    key={lbl}
-                    type="button"
-                    onClick={() => sendReaction(lbl)}
-                    className="flex-1 rounded-lg border border-zinc-800 bg-surface-950 py-2 text-xs font-semibold text-zinc-300 hover:border-indigo-500/50 hover:text-white"
-                  >
-                    {lbl}
-                  </button>
-                ))}
-              </div>
+                  <div className="mt-4 flex flex-wrap gap-1.5 border-t border-zinc-800 pt-3">
+                    {['Bien joué !', 'Chaud !', 'Incroyable !'].map((lbl) => (
+                      <button
+                        key={lbl}
+                        type="button"
+                        onClick={() => sendReaction(lbl)}
+                        className="flex-1 rounded-lg border border-zinc-800 bg-surface-950 py-2 text-xs font-semibold text-zinc-300 hover:border-indigo-500/50 hover:text-white"
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           </div>
         );
