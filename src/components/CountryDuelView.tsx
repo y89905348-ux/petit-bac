@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Avatar } from './Avatar';
+import { ConfirmModal } from './ConfirmModal';
 import { apiPost } from '../lib/api';
 import { SFX } from '../lib/sound';
 import { fireVictoryConfetti } from '../lib/confetti';
@@ -41,6 +42,7 @@ export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [shakeKey, setShakeKey] = useState(0);
+  const [confirmAbandonOpen, setConfirmAbandonOpen] = useState(false);
   const confettiRef = useRef<string | null>(null);
   const me = state.me!;
   const countries = state.countries || [];
@@ -350,17 +352,28 @@ export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
         <button
           type="button"
           disabled={busy}
-          onClick={async () => {
-            if (!window.confirm('Abandonner ce Duel Pays ? La victoire ira à ton adversaire.')) return;
-            try {
-              const data = await apiPost('/api/duel/forfeit', session, { duelId: duel.id });
-              onStateChange(data.state);
-            } catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
-          }}
+          onClick={() => setConfirmAbandonOpen(true)}
           className="w-full py-2 text-center text-xs font-medium text-zinc-500 hover:text-rose-400"
         >
           Abandonner le duel
         </button>
+
+        <ConfirmModal
+          open={confirmAbandonOpen}
+          title="Abandonner ce Duel Pays ?"
+          description="La victoire sera immédiatement attribuée à ton adversaire."
+          confirmLabel="Abandonner"
+          onCancel={() => setConfirmAbandonOpen(false)}
+          onConfirm={async () => {
+            setConfirmAbandonOpen(false);
+            try {
+              const data = await apiPost('/api/duel/forfeit', session, { duelId: duel.id });
+              onStateChange(data.state);
+            } catch (err) {
+              toast.error(err instanceof Error ? err.message : 'Erreur');
+            }
+          }}
+        />
       </motion.div>
     );
   }

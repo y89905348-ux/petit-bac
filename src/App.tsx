@@ -16,7 +16,9 @@ import {
   X,
   StopCircle,
   MessageSquare,
-  HelpCircle
+  HelpCircle,
+  QrCode,
+  WifiOff
 } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { PlayView } from './components/PlayView';
@@ -25,6 +27,7 @@ import { TrophiesView } from './components/TrophiesView';
 import { RankingView } from './components/RankingView';
 import { ChatDrawer } from './components/ChatDrawer';
 import { OnboardingModal } from './components/OnboardingModal';
+import { InviteModal } from './components/InviteModal';
 import { VersusOverlay, type VersusData } from './components/VersusOverlay';
 import { ArenaAmbient } from './components/ArenaAmbient';
 import { Avatar } from './components/Avatar';
@@ -57,6 +60,8 @@ export const App: React.FC = () => {
   const [chatOpen, setChatOpen] = useState(false);
   const [chatUnread, setChatUnread] = useState(0);
   const [demoOpen, setDemoOpen] = useState(false);
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const chatOpenRef = useRef(false);
@@ -172,11 +177,27 @@ export const App: React.FC = () => {
     } catch {}
   }, []);
 
-  // Real-Time SSE Connection
+  // Real-Time SSE Connection + Visibility/Online Auto-Resync
   useEffect(() => {
     if (!session.token || !session.room) return;
     const url = `/api/events?room=${encodeURIComponent(session.room)}&token=${encodeURIComponent(session.token)}`;
     const es = new EventSource(url);
+
+    es.onopen = () => {
+      setReconnecting(false);
+    };
+
+    es.onerror = () => {
+      setReconnecting(true);
+    };
+
+    const onVisibleOrOnline = () => {
+      if (document.visibilityState === 'visible') {
+        refreshState();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibleOrOnline);
+    window.addEventListener('online', onVisibleOrOnline);
 
     es.onmessage = async (ev) => {
       try {
@@ -276,7 +297,11 @@ export const App: React.FC = () => {
       } catch {}
     };
 
-    return () => es.close();
+    return () => {
+      es.close();
+      document.removeEventListener('visibilitychange', onVisibleOrOnline);
+      window.removeEventListener('online', onVisibleOrOnline);
+    };
   }, [session.token, session.room, refreshState, runRoulette, triggerAutoSubmit, pushInAppNotif]);
 
   const handleAuthenticated = (nextSession: SessionData, nextState: RoomState) => {
@@ -407,9 +432,14 @@ export const App: React.FC = () => {
             B
           </div>
           <span className="text-sm font-bold tracking-tight text-white">Petit Bac</span>
-          <span className="rounded-md border border-zinc-800 bg-surface-900 px-2 py-0.5 text-[11px] font-semibold tracking-wider text-zinc-400">
+          <button
+            type="button"
+            onClick={handleShareLink}
+            title="Copier le lien du salon"
+            className="rounded-md border border-zinc-800 bg-surface-900 px-2 py-0.5 text-[11px] font-semibold tracking-wider text-zinc-300 transition hover:border-indigo-500/50 hover:text-white active:scale-95"
+          >
             {state.roomCode}
-          </span>
+          </button>
         </div>
 
         <div className="flex items-center gap-1.5">
@@ -459,11 +489,11 @@ export const App: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={handleShareLink}
+            onClick={() => setInviteOpen(true)}
             className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
-            title="Copier le lien du salon"
+            title="Inviter par QR Code ou lien"
           >
-            <Link2 className="h-4 w-4" />
+            <QrCode className="h-4 w-4" />
           </button>
           <button
             type="button"
@@ -475,6 +505,21 @@ export const App: React.FC = () => {
           </button>
         </div>
       </header>
+
+      {/* Reconnecting Banner */}
+      <AnimatePresence>
+        {reconnecting && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            className="relative z-20 flex items-center justify-center gap-2 border-b border-amber-500/30 bg-amber-500/15 px-4 py-1.5 text-xs font-medium text-amber-200"
+          >
+            <WifiOff className="h-3.5 w-3.5 animate-pulse" />
+            Reconnexion au salon en cours...
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Main Content with Smooth Tab Transitions */}
       <main className="relative z-10 px-4 py-4">
@@ -731,6 +776,14 @@ export const App: React.FC = () => {
         roomCode={state.roomCode}
         onClose={handleCloseDemo}
         onStartBotDemo={handleStartBotDemo}
+      />
+
+      {/* Invite QR Code Modal */}
+      <InviteModal
+        open={inviteOpen}
+        roomCode={state.roomCode}
+        onClose={() => setInviteOpen(false)}
+        onShareLink={handleShareLink}
       />
     </div>
   );

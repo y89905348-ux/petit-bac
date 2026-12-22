@@ -27,6 +27,7 @@ import {
 import { toast } from 'sonner';
 import { Avatar } from './Avatar';
 import { CountryDuelView } from './CountryDuelView';
+import { ConfirmModal } from './ConfirmModal';
 import { apiPost, formatTimer, normalizeWord } from '../lib/api';
 import { SFX } from '../lib/sound';
 import { fireVictoryConfetti } from '../lib/confetti';
@@ -68,6 +69,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const [spectatingId, setSpectatingId] = useState<string | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [customCat, setCustomCat] = useState('');
+  const [confirmAbandonOpen, setConfirmAbandonOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [selectedReviewCat, setSelectedReviewCat] = useState<string | null>(null);
   const [localAnswers, setLocalAnswers] = useState<Record<string, string>>({});
@@ -291,13 +293,28 @@ export const PlayView: React.FC<PlayViewProps> = ({
           </div>
         </div>
 
-        {/* Category Inputs */}
+        {/* Category Inputs with Fast Enter-to-Next Mobile Navigation */}
         <div className="space-y-2.5 rounded-2xl border border-zinc-800/80 bg-surface-900 p-4">
-          {activeDuel.categories.map((cat) => {
+          {activeDuel.categories.map((cat, idx) => {
             const val = localAnswers[cat.id] || '';
             const norm = normalizeWord(val);
             const isValid = Boolean(norm && norm.startsWith(letter));
             const isWrong = Boolean(norm && !norm.startsWith(letter));
+            const isLast = idx === activeDuel.categories.length - 1;
+            const focusNext = () => {
+              const cats = activeDuel.categories;
+              const nextEmpty = cats.slice(idx + 1).find((c) => !normalizeWord(localAnswers[c.id] || '').startsWith(letter));
+              const nextCat = nextEmpty || cats[idx + 1];
+              if (nextCat) {
+                const el = document.getElementById(`cat-${nextCat.id}`);
+                if (el) {
+                  el.focus();
+                  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }
+              } else {
+                (document.activeElement as HTMLElement | null)?.blur();
+              }
+            };
             return (
               <div key={cat.id}>
                 <div className="mb-1 flex items-center justify-between text-xs">
@@ -318,22 +335,42 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     <span className="font-medium text-rose-400">Doit commencer par {letter}</span>
                   )}
                 </div>
-                <input
-                  id={`cat-${cat.id}`}
-                  type="text"
-                  maxLength={60}
-                  autoComplete="off"
-                  value={val}
-                  onChange={(e) => handleInput(cat.id, e.target.value)}
-                  placeholder={`${letter}...`}
-                  className={`w-full rounded-xl border bg-surface-950 px-3.5 py-2.5 text-sm text-white placeholder-zinc-600 outline-none transition ${
-                    isValid
-                      ? 'border-emerald-500/50 focus:border-emerald-400'
-                      : isWrong
-                        ? 'border-rose-500/60 focus:border-rose-400'
-                        : 'border-zinc-800 focus:border-indigo-500'
-                  }`}
-                />
+                <div className="relative">
+                  <input
+                    id={`cat-${cat.id}`}
+                    type="text"
+                    maxLength={60}
+                    autoComplete="off"
+                    enterKeyHint={isLast ? 'done' : 'next'}
+                    value={val}
+                    onChange={(e) => handleInput(cat.id, e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        focusNext();
+                      }
+                    }}
+                    placeholder={`${letter}...`}
+                    className={`w-full rounded-xl border bg-surface-950 px-3.5 py-2.5 pr-9 text-sm text-white placeholder-zinc-600 outline-none transition ${
+                      isValid
+                        ? 'border-emerald-500/50 focus:border-emerald-400'
+                        : isWrong
+                          ? 'border-rose-500/60 focus:border-rose-400'
+                          : 'border-zinc-800 focus:border-indigo-500'
+                    }`}
+                  />
+                  {val && (
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={() => handleInput(cat.id, '')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-zinc-500 hover:text-zinc-200"
+                      aria-label="Effacer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             );
           })}
@@ -366,20 +403,31 @@ export const PlayView: React.FC<PlayViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={async () => {
-                if (!window.confirm('Abandonner ce duel en cours ?')) return;
-                try {
-                  const data = await apiPost('/api/duel/forfeit', session, { duelId: activeDuel.id });
-                  onStateChange(data.state);
-                  toast('Duel abandonné');
-                } catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
-              }}
+              onClick={() => setConfirmAbandonOpen(true)}
               className="text-xs font-medium text-rose-400/80 hover:text-rose-300"
             >
               Abandonner
             </button>
           </div>
         </div>
+
+        <ConfirmModal
+          open={confirmAbandonOpen}
+          title="Abandonner ce duel ?"
+          description="La partie en cours sera annulée proprement et les deux joueurs retourneront à l'accueil."
+          confirmLabel="Abandonner"
+          onCancel={() => setConfirmAbandonOpen(false)}
+          onConfirm={async () => {
+            setConfirmAbandonOpen(false);
+            try {
+              const data = await apiPost('/api/duel/forfeit', session, { duelId: activeDuel.id });
+              onStateChange(data.state);
+              toast('Duel abandonné');
+            } catch (err) {
+              toast.error(err instanceof Error ? err.message : 'Erreur');
+            }
+          }}
+        />
       </div>
     );
   }
@@ -837,13 +885,53 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
       {/* Challenge Online Players */}
       <div className="rounded-2xl border border-zinc-800/90 bg-surface-900 p-4">
-        <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-white">Défier un joueur</h3>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-400">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            {onlineCount} en ligne
-          </span>
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-semibold text-white">Arène de Duel</h3>
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              {onlineCount} en ligne
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setRulesOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-800 bg-surface-950 px-2.5 py-1 text-[11px] font-semibold text-zinc-300 transition hover:border-indigo-500/50 hover:text-white"
+          >
+            <SlidersHorizontal className="h-3 w-3 text-indigo-400" />
+            Règles ({state.selectedCategories.length})
+          </button>
         </div>
+
+        {/* 1-Click Quick Play Button */}
+        {others.some((p) => !p.inDuel) && (
+          <motion.button
+            type="button"
+            whileTap={{ scale: 0.97 }}
+            onClick={() => {
+              const freeHuman = others.find((p) => !p.isBot && p.online && !p.inDuel);
+              const freeBot = others.find((p) => p.isBot && !p.inDuel);
+              const target = freeHuman || freeBot;
+              if (target) launchDuel([target.id]);
+            }}
+            className="btn-shine mb-3 flex w-full items-center justify-between rounded-xl border border-indigo-500/40 bg-gradient-to-r from-indigo-600 to-violet-600 px-3.5 py-2.5 text-left text-white shadow-md shadow-indigo-500/20"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/15">
+                <Zap className="h-4 w-4 text-white" />
+              </div>
+              <div>
+                <div className="text-xs font-bold">Partie rapide · {duelMode === 'country' ? 'Duel Pays' : 'Petit Bac'}</div>
+                <div className="text-[10px] text-indigo-100/80">
+                  {others.some((p) => !p.isBot && p.online && !p.inDuel)
+                    ? 'Lance immédiatement contre un ami en ligne'
+                    : 'Lance immédiatement contre un joueur IA'}
+                </div>
+              </div>
+            </div>
+            <Swords className="h-4 w-4 shrink-0 text-white/90" />
+          </motion.button>
+        )}
 
         {/* Game Mode Selector: Petit Bac vs Duel Pays */}
         <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-surface-950 p-1">
@@ -1127,101 +1215,122 @@ export const PlayView: React.FC<PlayViewProps> = ({
         );
       })()}
 
-      {/* Collapsible Rules & Categories */}
-      <button
-        type="button"
-        onClick={() => setRulesOpen((v) => !v)}
-        className="flex w-full items-center justify-between rounded-2xl border border-zinc-800/90 bg-surface-900 px-4 py-3.5 text-xs font-semibold text-zinc-300 transition hover:border-zinc-700"
-      >
-        <span className="inline-flex items-center gap-2">
-          <SlidersHorizontal className="h-4 w-4 text-zinc-400" />
-          Catégories ({state.selectedCategories.length}) · Chrono ({state.roundDurationSec === 0 ? 'Libre' : formatTimer(state.roundDurationSec)})
-        </span>
-        {rulesOpen ? <ChevronUp className="h-4 w-4 text-zinc-500" /> : <ChevronDown className="h-4 w-4 text-zinc-500" />}
-      </button>
-
-      {rulesOpen && (
-        <div className="space-y-4 rounded-2xl border border-zinc-800/90 bg-surface-900 p-4">
-          <div>
-            <div className="mb-2 text-xs font-semibold text-zinc-400">Chronomètre</div>
-            <div className="grid grid-cols-5 gap-1.5">
-              {TIMER_OPTS.map((t) => (
+      {/* Rules & Categories Modal Sheet (keeps lobby clean & focused) */}
+      <AnimatePresence>
+        {rulesOpen && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center sm:p-4"
+            onClick={() => setRulesOpen(false)}
+          >
+            <motion.div
+              initial={{ y: 60, opacity: 0 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: 60, opacity: 0 }}
+              transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[82dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-t-2xl border border-zinc-800 bg-zinc-950 p-5 sm:rounded-2xl"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <SlidersHorizontal className="h-4 w-4 text-indigo-400" />
+                  <h3 className="text-sm font-bold text-white">Catégories & Chronomètre</h3>
+                </div>
                 <button
-                  key={t.v}
                   type="button"
-                  onClick={() => updateSettings({ roundDurationSec: t.v })}
-                  className={`rounded-lg border py-2 text-xs font-semibold transition ${
-                    state.roundDurationSec === t.v
-                      ? 'border-indigo-500 bg-indigo-500/15 text-indigo-300'
-                      : 'border-zinc-800 bg-surface-950 text-zinc-400 hover:text-zinc-200'
-                  }`}
+                  onClick={() => setRulesOpen(false)}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 hover:bg-zinc-800 hover:text-white"
                 >
-                  {t.label}
+                  <X className="h-4 w-4" />
                 </button>
-              ))}
-            </div>
-          </div>
+              </div>
 
-          <div>
-            <div className="mb-2 text-xs font-semibold text-zinc-400">Catégories actives</div>
-            <div className="flex flex-wrap gap-1.5">
-              {state.allCategories.map((c) => {
-                const active = state.selectedCategories.includes(c.id);
-                const isCustom = (state.customCategoryIds || []).includes(c.id);
-                return (
-                  <div key={c.id} className="inline-flex items-center">
+              <div>
+                <div className="mb-2 text-xs font-semibold text-zinc-400">Chronomètre</div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {TIMER_OPTS.map((t) => (
                     <button
+                      key={t.v}
                       type="button"
-                      onClick={() => {
-                        const next = active
-                          ? state.selectedCategories.filter((id) => id !== c.id)
-                          : [...state.selectedCategories, c.id];
-                        updateSettings({ categories: next });
-                      }}
-                      className={`border px-2.5 py-1.5 text-xs font-medium transition ${
-                        isCustom ? 'rounded-l-lg border-r-0' : 'rounded-lg'
-                      } ${
-                        active
-                          ? 'border-indigo-500/60 bg-indigo-500/15 text-indigo-200'
-                          : 'border-zinc-800 bg-surface-950 text-zinc-500 hover:text-zinc-300'
+                      onClick={() => updateSettings({ roundDurationSec: t.v })}
+                      className={`rounded-lg border py-2 text-xs font-semibold transition ${
+                        state.roundDurationSec === t.v
+                          ? 'border-indigo-500 bg-indigo-500/15 text-indigo-300'
+                          : 'border-zinc-800 bg-surface-950 text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      {c.label}
+                      {t.label}
                     </button>
-                    {isCustom && (
-                      <button
-                        type="button"
-                        onClick={() => deleteCustomCategory(c.id)}
-                        className="rounded-r-lg border border-zinc-800 bg-surface-950 px-1.5 py-1.5 text-zinc-500 hover:bg-rose-500/15 hover:text-rose-300"
-                        title="Supprimer cette catégorie"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                  ))}
+                </div>
+              </div>
 
-            <form onSubmit={addCustomCategory} className="mt-3 flex gap-2">
-              <input
-                type="text"
-                maxLength={32}
-                value={customCat}
-                onChange={(e) => setCustomCat(e.target.value)}
-                placeholder="Nouvelle catégorie (ex: Série Netflix)"
-                className="flex-1 rounded-xl border border-zinc-800 bg-surface-950 px-3 py-2 text-xs text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
-              />
-              <button
-                type="submit"
-                className="inline-flex items-center gap-1 rounded-xl bg-zinc-800 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-700"
-              >
-                <Plus className="h-3.5 w-3.5" /> Ajouter
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
+              <div>
+                <div className="mb-2 text-xs font-semibold text-zinc-400">
+                  Catégories actives ({state.selectedCategories.length})
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {state.allCategories.map((c) => {
+                    const active = state.selectedCategories.includes(c.id);
+                    const isCustom = (state.customCategoryIds || []).includes(c.id);
+                    return (
+                      <div key={c.id} className="inline-flex items-center">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = active
+                              ? state.selectedCategories.filter((id) => id !== c.id)
+                              : [...state.selectedCategories, c.id];
+                            updateSettings({ categories: next });
+                          }}
+                          className={`border px-2.5 py-1.5 text-xs font-medium transition ${
+                            isCustom ? 'rounded-l-lg border-r-0' : 'rounded-lg'
+                          } ${
+                            active
+                              ? 'border-indigo-500/60 bg-indigo-500/15 text-indigo-200'
+                              : 'border-zinc-800 bg-surface-950 text-zinc-500 hover:text-zinc-300'
+                          }`}
+                        >
+                          {c.label}
+                        </button>
+                        {isCustom && (
+                          <button
+                            type="button"
+                            onClick={() => deleteCustomCategory(c.id)}
+                            className="rounded-r-lg border border-zinc-800 bg-surface-950 px-1.5 py-1.5 text-zinc-500 hover:bg-rose-500/15 hover:text-rose-300"
+                            title="Supprimer cette catégorie"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <form onSubmit={addCustomCategory} className="mt-3 flex gap-2">
+                  <input
+                    type="text"
+                    maxLength={32}
+                    value={customCat}
+                    onChange={(e) => setCustomCat(e.target.value)}
+                    placeholder="Nouvelle catégorie (ex: Série Netflix)"
+                    className="flex-1 rounded-xl border border-zinc-800 bg-surface-950 px-3 py-2 text-xs text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
+                  />
+                  <button
+                    type="submit"
+                    className="inline-flex items-center gap-1 rounded-xl bg-zinc-800 px-3 py-2 text-xs font-semibold text-zinc-200 hover:bg-zinc-700"
+                  >
+                    <Plus className="h-3.5 w-3.5" /> Ajouter
+                  </button>
+                </form>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Floating Sticky Launch Bar (always reachable without scrolling) */}
       <AnimatePresence>
