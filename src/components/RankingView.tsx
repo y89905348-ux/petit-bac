@@ -119,14 +119,7 @@ export const RankingView: React.FC<{ state: RoomState }> = ({ state }) => {
                 <span className="w-5 text-xs font-bold text-zinc-500">#{idx + 1}</span>
                 <Avatar name={p.name} size="sm" online={p.online} />
                 <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 truncate text-sm font-semibold text-zinc-100">
-                    <span className="truncate">{p.name}</span>
-                    {p.isBot && (
-                      <span className="shrink-0 rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-indigo-300">
-                        IA
-                      </span>
-                    )}
-                  </div>
+                  <div className="truncate text-sm font-semibold text-zinc-100">{p.name}</div>
                   <div className="text-[11px] text-zinc-500">
                     {p.wins} victoire{p.wins > 1 ? 's' : ''} · {p.duelsPlayed} duel{p.duelsPlayed > 1 ? 's' : ''}
                   </div>

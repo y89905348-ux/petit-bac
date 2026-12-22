@@ -407,7 +407,7 @@ export const App: React.FC = () => {
         targetIds: [bot.id]
       });
       setState(data.state);
-      toast.success(`Défi lancé contre ${bot.name} (IA)`);
+      toast.success(`Défi lancé contre ${bot.name}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Impossible de lancer le duel test');
     }

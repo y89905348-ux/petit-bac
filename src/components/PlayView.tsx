@@ -64,7 +64,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
 }) => {
   const [duelMode, setDuelMode] = useState<'bac' | 'country'>('bac');
   const [selectedTargets, setSelectedTargets] = useState<string[]>([]);
-  const [playerFilter, setPlayerFilter] = useState<'all' | 'humans' | 'bots'>('all');
+  const [playerFilter, setPlayerFilter] = useState<'all' | 'online'>('all');
   const [playerSearch, setPlayerSearch] = useState('');
   const [spectatingId, setSpectatingId] = useState<string | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
@@ -644,13 +644,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
   // --- MODE 3: STREAMLINED ACTION LOBBY ---
   const others = state.players.filter((p) => p.id !== me.id);
-  const humanCount = others.filter((p) => !p.isBot).length;
-  const botCount = others.filter((p) => p.isBot).length;
   const onlineCount = others.filter((p) => p.online).length;
 
   const filteredOthers = others.filter((p) => {
-    if (playerFilter === 'humans' && p.isBot) return false;
-    if (playerFilter === 'bots' && !p.isBot) return false;
+    if (playerFilter === 'online' && !p.online) return false;
     if (playerSearch.trim() && !p.name.toLowerCase().includes(playerSearch.trim().toLowerCase())) return false;
     return true;
   });
@@ -923,9 +920,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
               <div>
                 <div className="text-xs font-bold">Partie rapide · {duelMode === 'country' ? 'Duel Pays' : 'Petit Bac'}</div>
                 <div className="text-[10px] text-indigo-100/80">
-                  {others.some((p) => !p.isBot && p.online && !p.inDuel)
-                    ? 'Lance immédiatement contre un ami en ligne'
-                    : 'Lance immédiatement contre un joueur IA'}
+                  Lance immédiatement contre un joueur en ligne
                 </div>
               </div>
             </div>
@@ -972,18 +967,17 @@ export const PlayView: React.FC<PlayViewProps> = ({
           </div>
         ) : (
           <>
-            {/* Quick Filters (Tous / Amis / IA) + Search if > 6 players */}
+            {/* Quick Filters (Tous / En ligne) + Search if > 6 players */}
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="inline-flex rounded-lg bg-surface-950 p-0.5 border border-zinc-800/80">
                 {[
                   { id: 'all', label: `Tous (${others.length})` },
-                  { id: 'humans', label: `Amis (${humanCount})` },
-                  { id: 'bots', label: `IA (${botCount})` }
+                  { id: 'online', label: `En ligne (${onlineCount})` }
                 ].map((f) => (
                   <button
                     key={f.id}
                     type="button"
-                    onClick={() => setPlayerFilter(f.id as 'all' | 'humans' | 'bots')}
+                    onClick={() => setPlayerFilter(f.id as 'all' | 'online')}
                     className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
                       playerFilter === f.id
                         ? 'bg-indigo-500/20 text-indigo-300'
@@ -1036,11 +1030,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 text-sm font-semibold text-zinc-100">
                               <span className="truncate">{p.name}</span>
-                              {p.isBot && (
-                                <span className="shrink-0 rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-indigo-300">
-                                  IA · {p.botDifficulty || 'Normal'}
-                                </span>
-                              )}
                               {p.inDuel && (
                                 <span className="shrink-0 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
                                   En duel
@@ -1087,11 +1076,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5 text-sm font-semibold text-zinc-100">
                             <span className="truncate">{p.name}</span>
-                            {p.isBot && (
-                              <span className="shrink-0 rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-indigo-300">
-                                IA · {p.botDifficulty || 'Normal'}
-                              </span>
-                            )}
                             {p.inDuel && (
                               <span className="shrink-0 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
                                 En duel

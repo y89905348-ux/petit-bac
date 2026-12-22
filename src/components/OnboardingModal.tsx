@@ -91,7 +91,7 @@ export const OnboardingModal: React.FC<Props> = ({ open, roomCode, onClose, onSt
                 <div>
                   <h2 className="text-xl font-bold text-white tracking-tight">Bienvenue dans l'Arène</h2>
                   <p className="text-sm text-zinc-400 mt-1.5 leading-relaxed">
-                    Affronte tes amis en direct sur ton téléphone — ou entraîne-toi 24h/24 contre les joueurs IA du salon.
+                    Affronte les membres du salon en direct sur ton téléphone et invite tes amis grâce au code privé.
                   </p>
                 </div>
 
@@ -108,16 +108,16 @@ export const OnboardingModal: React.FC<Props> = ({ open, roomCode, onClose, onSt
                   </div>
                   <div className="grid grid-cols-3 gap-2 pt-1">
                     {[
-                      { name: 'Léo', lvl: 'Facile', tone: 'text-emerald-400' },
-                      { name: 'Maya', lvl: 'Normal', tone: 'text-amber-400' },
-                      { name: 'Kael', lvl: 'Expert', tone: 'text-rose-400' }
+                      { name: 'Léo', status: 'En ligne' },
+                      { name: 'Maya', status: 'En ligne' },
+                      { name: 'Kael', status: 'En ligne' }
                     ].map((b) => (
                       <div key={b.name} className="rounded-lg bg-zinc-950 border border-zinc-800 p-2.5 text-center">
-                        <div className="w-7 h-7 mx-auto rounded-full bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center mb-1">
-                          <Bot className="w-3.5 h-3.5 text-indigo-400" />
+                        <div className="w-7 h-7 mx-auto rounded-full bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center mb-1 text-xs font-bold text-indigo-300">
+                          {b.name[0]}
                         </div>
                         <div className="text-xs font-semibold text-white">{b.name}</div>
-                        <div className={`text-[10px] font-medium ${b.tone}`}>IA · {b.lvl}</div>
+                        <div className="text-[10px] font-medium text-emerald-400">{b.status}</div>
                       </div>
                     ))}
                   </div>
@@ -324,8 +324,8 @@ export const OnboardingModal: React.FC<Props> = ({ open, roomCode, onClose, onSt
                     }}
                     className="px-3.5 py-2.5 rounded-xl bg-zinc-900 border border-indigo-500/40 text-indigo-300 hover:bg-indigo-500/10 text-xs font-semibold flex items-center gap-1.5 transition"
                   >
-                    <Bot className="w-3.5 h-3.5" />
-                    Duel vs Bot
+                    <Swords className="w-3.5 h-3.5" />
+                    Duel rapide
                   </button>
                 )}
                 <button
