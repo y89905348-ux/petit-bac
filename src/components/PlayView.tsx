@@ -377,7 +377,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         </div>
 
         {/* Floating STOP Dock */}
-        <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-lg -translate-x-1/2 border-t border-zinc-800/90 bg-surface-950/95 px-4 py-3 backdrop-blur-xl">
+        <div className="fixed inset-x-0 bottom-0 z-30 mx-auto w-full max-w-lg border-t border-zinc-800/90 bg-surface-950/95 px-4 py-3 backdrop-blur-xl">
           <motion.button
             type="button"
             whileTap={{ scale: 0.96 }}
@@ -723,7 +723,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const xpPct = Math.min(100, Math.round(((me.xp || 0) / Math.max(1, me.nextLevelXp || 100)) * 100));
 
   return (
-    <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
+    <div className="space-y-4">
       {/* Dynamic Animated Profile Hero Strip */}
       <motion.div
         initial={{ opacity: 0, scale: 0.97 }}
@@ -1332,7 +1332,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Floating Sticky Launch Bar (always reachable without scrolling) */}
+      {/* Floating Sticky Launch Bar (always centered & reachable without scrolling) */}
       <AnimatePresence>
         {duelMode === 'bac' && selectedTargets.length > 0 && (
           <motion.div
@@ -1340,7 +1340,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 90, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 420, damping: 28 }}
-            className="fixed bottom-[68px] left-1/2 z-30 w-full max-w-lg -translate-x-1/2 px-4"
+            className="fixed inset-x-0 bottom-[68px] z-30 mx-auto w-full max-w-lg px-4"
           >
             <div className="flex items-center gap-2 rounded-2xl border border-indigo-500/40 bg-zinc-950/95 p-2.5 shadow-2xl shadow-indigo-950/60 backdrop-blur-xl">
               <button
@@ -1372,6 +1372,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
           </motion.div>
         )}
       </AnimatePresence>
-    </motion.div>
+    </div>
   );
 };
