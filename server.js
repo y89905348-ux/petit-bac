@@ -13,6 +13,7 @@ const POWERUP_CATALOG = {
 
 const PORT = Number(process.env.PORT) || 3000;
 const COUNTRY_TURN_MS = Number(process.env.COUNTRY_TURN_MS) || 20000;
+const CHECKERS_TURN_MS = Number(process.env.CHECKERS_TURN_MS) || 25000;
 const PUBLIC_DIR = fs.existsSync(path.join(__dirname, 'dist'))
   ? path.join(__dirname, 'dist')
   : path.join(__dirname, 'public');
@@ -363,6 +364,15 @@ function normalizeCountry(str) {
 // --- Automatic System Correction Engine ---
 
 function evaluateDuel(room, duel) {
+  if (duel.mode === 'checkers') {
+    const perPlayer = {};
+    for (const pid of duel.participantIds) {
+      const isWinner = duel.checkersWinnerId === pid;
+      const pts = isWinner ? 120 : duel.checkersEndReason === 'forfeit' ? 15 : 25;
+      perPlayer[pid] = { total: pts, bonusPoints: 0, uniqueCount: 0, details: {} };
+    }
+    return perPlayer;
+  }
   if (duel.mode === 'country') {
     const perPlayer = {};
     for (const pid of duel.participantIds) {
@@ -509,6 +519,7 @@ function buildDuelSummary(room, duel) {
     stoppedByName: duel.stoppedReason === 'timeout' ? '⏱️ Temps écoulé' : duel.stoppedById ? room.players[duel.stoppedById]?.name : null,
     stoppedReason: duel.stoppedReason || null,
     countryEndReason: duel.countryEndReason || null,
+    checkersEndReason: duel.checkersEndReason || null,
     revealedCountries:
       duel.mode === 'country' && duel.status === 'review'
         ? Object.fromEntries(duel.participantIds.map((pid) => [pid, duel.countrySecrets?.[pid]?.display || '']))
@@ -650,6 +661,237 @@ function computeLeaderboard(room) {
 
   if (list[0] && list[0].totalScore > 0) list[0].badges.unshift('Leader');
   return list;
+}
+
+// --- 8x8 Checkers (Dames) Engine ---
+
+function createInitialCheckersBoard() {
+  const board = Array.from({ length: 8 }, () => Array(8).fill(null));
+  for (let r = 0; r < 3; r++) {
+    for (let c = 0; c < 8; c++) {
+      if ((r + c) % 2 === 1) board[r][c] = { p: 2, k: false };
+    }
+  }
+  for (let r = 5; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      if ((r + c) % 2 === 1) board[r][c] = { p: 1, k: false };
+    }
+  }
+  return board;
+}
+
+function getCheckersPieceCaptures(board, r, c) {
+  const cell = board[r]?.[c];
+  if (!cell) return [];
+  const dirs = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+  const caps = [];
+  for (const [dr, dc] of dirs) {
+    const mr = r + dr, mc = c + dc;
+    const nr = r + dr * 2, nc = c + dc * 2;
+    if (nr < 0 || nr > 7 || nc < 0 || nc > 7) continue;
+    const mid = board[mr][mc];
+    if (mid && mid.p !== cell.p && !board[nr][nc]) {
+      caps.push({ from: [r, c], to: [nr, nc], captured: [mr, mc] });
+    }
+  }
+  return caps;
+}
+
+function getCheckersLegalMoves(board, side, forcedFrom = null) {
+  if (forcedFrom) {
+    return getCheckersPieceCaptures(board, forcedFrom[0], forcedFrom[1]);
+  }
+  const captures = [];
+  const normals = [];
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const cell = board[r][c];
+      if (!cell || cell.p !== side) continue;
+      const caps = getCheckersPieceCaptures(board, r, c);
+      if (caps.length > 0) {
+        captures.push(...caps);
+      } else if (captures.length === 0) {
+        const dirs = cell.k
+          ? [[-1, -1], [-1, 1], [1, -1], [1, 1]]
+          : side === 1
+            ? [[-1, -1], [-1, 1]]
+            : [[1, -1], [1, 1]];
+        for (const [dr, dc] of dirs) {
+          const nr = r + dr, nc = c + dc;
+          if (nr >= 0 && nr <= 7 && nc >= 0 && nc <= 7 && !board[nr][nc]) {
+            normals.push({ from: [r, c], to: [nr, nc], captured: null });
+          }
+        }
+      }
+    }
+  }
+  return captures.length > 0 ? captures : normals;
+}
+
+function countCheckersPieces(board) {
+  let p1 = 0, p2 = 0;
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      if (board[r][c]?.p === 1) p1++;
+      else if (board[r][c]?.p === 2) p2++;
+    }
+  }
+  return { p1, p2 };
+}
+
+function startCheckersTurnTimer(room, duel) {
+  const prevTimer = duelTimers.get(duel.id);
+  if (prevTimer) clearTimeout(prevTimer);
+  if (duel.mode !== 'checkers' || duel.status !== 'playing') return;
+
+  duel.turnEndsAt = Date.now() + CHECKERS_TURN_MS;
+  const tid = setTimeout(() => {
+    duelTimers.delete(duel.id);
+    if (duel.status !== 'playing' || !duel.checkers) return;
+    const curId = duel.turnPlayerId;
+    const side = duel.checkers.p1Id === curId ? 1 : 2;
+    const moves = getCheckersLegalMoves(duel.checkers.board, side, duel.checkers.forcedFrom);
+    if (moves.length === 0) {
+      const oppId = duel.participantIds.find((id) => id !== curId);
+      duel.status = 'review';
+      duel.checkersWinnerId = oppId || null;
+      duel.checkersEndReason = 'no_moves';
+      clearDuelTimer(duel.id);
+      saveStore();
+      broadcast(room.code, { type: 'DUEL_REVIEW', duelId: duel.id, participantIds: duel.participantIds });
+      return;
+    }
+    const autoMove = moves[Math.floor(Math.random() * moves.length)];
+    applyCheckersMove(room, duel, curId, autoMove.from, autoMove.to, true);
+  }, CHECKERS_TURN_MS);
+  duelTimers.set(duel.id, tid);
+}
+
+function applyCheckersMove(room, duel, playerId, from, to, isAuto = false) {
+  const ck = duel.checkers;
+  if (!ck || duel.status !== 'playing' || duel.turnPlayerId !== playerId) {
+    return { error: 'Ce n’est pas ton tour !' };
+  }
+  const side = ck.p1Id === playerId ? 1 : 2;
+  const oppId = side === 1 ? ck.p2Id : ck.p1Id;
+  const oppSide = side === 1 ? 2 : 1;
+
+  const legal = getCheckersLegalMoves(ck.board, side, ck.forcedFrom);
+  const chosen = legal.find(
+    (m) => m.from[0] === from[0] && m.from[1] === from[1] && m.to[0] === to[0] && m.to[1] === to[1]
+  );
+  if (!chosen) return { error: 'Coup invalide (prise obligatoire ?).' };
+
+  const piece = ck.board[from[0]][from[1]];
+  ck.board[from[0]][from[1]] = null;
+  let promoted = false;
+  if (!piece.k && ((side === 1 && to[0] === 0) || (side === 2 && to[0] === 7))) {
+    piece.k = true;
+    promoted = true;
+  }
+  ck.board[to[0]][to[1]] = piece;
+  if (chosen.captured) {
+    ck.board[chosen.captured[0]][chosen.captured[1]] = null;
+  }
+  ck.lastMove = { from, to, captured: chosen.captured, promoted, byId: playerId, isAuto };
+
+  // Check multi-jump chain (only if captured and not just promoted)
+  const chainCaps = chosen.captured && !promoted ? getCheckersPieceCaptures(ck.board, to[0], to[1]) : [];
+  if (chainCaps.length > 0) {
+    ck.forcedFrom = [to[0], to[1]];
+    startCheckersTurnTimer(room, duel);
+    saveStore();
+    broadcast(room.code, {
+      type: 'CHECKERS_MOVE',
+      duelId: duel.id,
+      nextPlayerId: playerId,
+      fromName: room.players[playerId]?.name || 'Joueur',
+      captured: true,
+      chain: true,
+      isAuto
+    });
+    if (room.players[playerId]?.isBot) {
+      scheduleBotCheckersMove(room, duel, playerId);
+    }
+    return { ok: true, captured: true, chain: true };
+  }
+
+  ck.forcedFrom = null;
+  const counts = countCheckersPieces(ck.board);
+  const oppCount = oppSide === 1 ? counts.p1 : counts.p2;
+  const oppMoves = oppCount > 0 ? getCheckersLegalMoves(ck.board, oppSide, null) : [];
+
+  if (oppCount === 0 || oppMoves.length === 0) {
+    clearDuelTimer(duel.id);
+    duel.status = 'review';
+    duel.checkersWinnerId = playerId;
+    duel.checkersEndReason = oppCount === 0 ? 'captured_all' : 'no_moves';
+    addActivity(room, 'win', `${room.players[playerId]?.name || 'Joueur'} remporte le Duel Dames #${duel.number}`);
+    saveStore();
+    broadcast(room.code, { type: 'DUEL_REVIEW', duelId: duel.id, participantIds: duel.participantIds });
+    return { ok: true, finished: true };
+  }
+
+  duel.turnPlayerId = oppId;
+  startCheckersTurnTimer(room, duel);
+  saveStore();
+  broadcast(room.code, {
+    type: 'CHECKERS_MOVE',
+    duelId: duel.id,
+    nextPlayerId: oppId,
+    fromName: room.players[playerId]?.name || 'Joueur',
+    captured: Boolean(chosen.captured),
+    chain: false,
+    isAuto
+  });
+  if (room.players[oppId]?.isBot) {
+    scheduleBotCheckersMove(room, duel, oppId);
+  }
+  return { ok: true, captured: Boolean(chosen.captured), chain: false };
+}
+
+function scheduleBotCheckersMove(room, duel, botId) {
+  const bot = room.players[botId];
+  if (!bot || !bot.isBot) return;
+  const delay = bot.botDifficulty === 'expert' ? 900 : bot.botDifficulty === 'normal' ? 1300 : 1700;
+  trackBotTimer(duel.id, () => {
+    if (duel.status !== 'playing' || duel.turnPlayerId !== botId || !duel.checkers) return;
+    const ck = duel.checkers;
+    const side = ck.p1Id === botId ? 1 : 2;
+    const oppSide = side === 1 ? 2 : 1;
+    const moves = getCheckersLegalMoves(ck.board, side, ck.forcedFrom);
+    if (moves.length === 0) return;
+
+    let chosen = moves[Math.floor(Math.random() * moves.length)];
+    if (bot.botDifficulty !== 'facile') {
+      // Score each legal move tactically
+      let bestScore = -999;
+      for (const m of moves) {
+        let score = Math.random() * 2;
+        if (m.captured) score += 25;
+        // Promotion bonus
+        if ((side === 1 && m.to[0] === 0) || (side === 2 && m.to[0] === 7)) score += 20;
+        // Advance toward king row
+        score += side === 1 ? (7 - m.to[0]) * 0.8 : m.to[0] * 0.8;
+        // Avoid leaving piece exposed to immediate capture (expert)
+        if (bot.botDifficulty === 'expert') {
+          const clone = ck.board.map((row) => row.map((c) => (c ? { ...c } : null)));
+          clone[m.to[0]][m.to[1]] = clone[m.from[0]][m.from[1]];
+          clone[m.from[0]][m.from[1]] = null;
+          if (m.captured) clone[m.captured[0]][m.captured[1]] = null;
+          const oppCaps = getCheckersLegalMoves(clone, oppSide, null).filter((om) => om.captured);
+          if (oppCaps.length > 0) score -= 18;
+          // Edge safety bonus
+          if (m.to[1] === 0 || m.to[1] === 7) score += 3;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          chosen = m;
+        }
+      }
+    }
+    applyCheckersMove(room, duel, botId, chosen.from, chosen.to, false);
+  }, delay);
 }
 
 // --- Country Duel Turn Timer (20s per turn) ---
@@ -867,6 +1109,37 @@ function scheduleBotBacPlay(room, duel, botId) {
 // --- Duel State Transitions ---
 
 function startDuelNow(room, duel) {
+  if (duel.mode === 'checkers') {
+    duel.status = 'playing';
+    duel.startedAt = Date.now();
+    const p1Id = duel.challengerId;
+    const p2Id = duel.participantIds.find((id) => id !== p1Id) || duel.participantIds[1];
+    duel.turnPlayerId = p1Id;
+    duel.checkersWinnerId = null;
+    duel.checkersEndReason = null;
+    duel.checkers = {
+      p1Id,
+      p2Id,
+      board: createInitialCheckersBoard(),
+      forcedFrom: null,
+      lastMove: null
+    };
+    startCheckersTurnTimer(room, duel);
+    saveStore();
+    broadcast(room.code, {
+      type: 'DUEL_START',
+      mode: 'checkers',
+      duelId: duel.id,
+      letter: null,
+      number: duel.number,
+      participantIds: duel.participantIds
+    });
+    if (room.players[duel.turnPlayerId]?.isBot) {
+      scheduleBotCheckersMove(room, duel, duel.turnPlayerId);
+    }
+    return;
+  }
+
   if (duel.mode === 'country') {
     duel.status = 'picking';
     duel.startedAt = Date.now();
@@ -1024,7 +1297,34 @@ function buildRoomState(room, playerId) {
   let activeDuel = null;
   if (myActiveDuelRaw) {
     const sum = buildDuelSummary(room, myActiveDuelRaw);
-    if (myActiveDuelRaw.mode === 'country') {
+    if (myActiveDuelRaw.mode === 'checkers' && myActiveDuelRaw.checkers) {
+      const ck = myActiveDuelRaw.checkers;
+      const mySide = ck.p1Id === playerId ? 1 : 2;
+      const oppId = mySide === 1 ? ck.p2Id : ck.p1Id;
+      const isMyTurn = myActiveDuelRaw.status === 'playing' && myActiveDuelRaw.turnPlayerId === playerId;
+      const legalMoves = isMyTurn ? getCheckersLegalMoves(ck.board, mySide, ck.forcedFrom) : [];
+      const counts = countCheckersPieces(ck.board);
+      activeDuel = {
+        ...sum,
+        checkersDuel: {
+          board: ck.board,
+          mySide,
+          p1Id: ck.p1Id,
+          p2Id: ck.p2Id,
+          opponentId: oppId,
+          opponentName: room.players[oppId]?.name || 'Adversaire',
+          turnPlayerId: myActiveDuelRaw.turnPlayerId,
+          turnEndsAt: myActiveDuelRaw.turnEndsAt || null,
+          turnDurationSec: Math.round(CHECKERS_TURN_MS / 1000),
+          isMyTurn,
+          forcedFrom: ck.forcedFrom || null,
+          legalMoves,
+          lastMove: ck.lastMove || null,
+          myPieces: mySide === 1 ? counts.p1 : counts.p2,
+          oppPieces: mySide === 1 ? counts.p2 : counts.p1
+        }
+      };
+    } else if (myActiveDuelRaw.mode === 'country') {
       const oppId = myActiveDuelRaw.participantIds.find((id) => id !== playerId);
       const mySecret = myActiveDuelRaw.countrySecrets?.[playerId] || null;
       const oppSecret = oppId ? myActiveDuelRaw.countrySecrets?.[oppId] : null;
@@ -1095,6 +1395,21 @@ function buildRoomState(room, playerId) {
     .filter((d) => ['picking', 'playing', 'stopping'].includes(d.status))
     .map((d) => {
       const base = buildDuelSummary(room, d);
+      if (d.mode === 'checkers' && d.checkers) {
+        const counts = countCheckersPieces(d.checkers.board);
+        return {
+          ...base,
+          turnPlayerId: d.turnPlayerId || null,
+          spectatorCheckers: {
+            board: d.checkers.board,
+            p1Name: room.players[d.checkers.p1Id]?.name || 'Joueur 1',
+            p2Name: room.players[d.checkers.p2Id]?.name || 'Joueur 2',
+            p1Pieces: counts.p1,
+            p2Pieces: counts.p2,
+            lastMove: d.checkers.lastMove || null
+          }
+        };
+      }
       if (d.mode === 'country') {
         const sides = d.participantIds.map((pid) => {
           const oppId = d.participantIds.find((id) => id !== pid);
@@ -1514,14 +1829,14 @@ async function handleApi(req, res, urlObj) {
     return sendJson(res, 200, { state: buildRoomState(room, playerId) });
   }
 
-  // Launch Duel Challenge (Petit Bac OR Duel Pays)
+  // Launch Duel Challenge (Petit Bac OR Duel Pays OR Dames)
   if (pathname === '/api/duel/challenge') {
-    const mode = body.mode === 'country' ? 'country' : 'bac';
+    const mode = body.mode === 'country' ? 'country' : body.mode === 'checkers' ? 'checkers' : 'bac';
     const rawTargets = Array.isArray(body.targetIds) ? body.targetIds : [];
     const targets = [...new Set(rawTargets)].filter((id) => id !== playerId && room.players[id]);
     if (targets.length === 0) return sendJson(res, 400, { error: 'Sélectionne au moins 1 joueur à défier !' });
-    if (mode === 'country' && targets.length > 1) {
-      return sendJson(res, 400, { error: 'Le Duel Pays se joue en 1 contre 1 (sélectionne 1 seul adversaire).' });
+    if ((mode === 'country' || mode === 'checkers') && targets.length > 1) {
+      return sendJson(res, 400, { error: `Le ${mode === 'checkers' ? 'Duel Dames' : 'Duel Pays'} se joue en 1 contre 1.` });
     }
 
     if (isPlayerBusy(room, playerId)) return sendJson(res, 400, { error: 'Tu as déjà un duel en cours !' });
@@ -1567,12 +1882,13 @@ async function handleApi(req, res, urlObj) {
 
     room.duels.push(duel);
     const targetNames = targets.map((id) => room.players[id]?.name).filter(Boolean).join(', ');
-    addActivity(room, 'challenge', `${player.name} défie ${targetNames} (${mode === 'country' ? 'Duel Pays' : 'Petit Bac'})`);
+    const modeLabel = mode === 'country' ? 'Duel Pays' : mode === 'checkers' ? 'Dames' : 'Petit Bac';
+    addActivity(room, 'challenge', `${player.name} défie ${targetNames} (${modeLabel})`);
     saveStore();
     broadcast(room.code, { type: 'CHALLENGE', mode, duelId: duel.id, challengerName: player.name, targetIds: targets });
     sendPushToPlayers(targets.filter((tid) => !room.players[tid]?.isBot), {
-      title: mode === 'country' ? 'Nouveau Duel Pays' : 'Nouveau duel Petit Bac',
-      body: `${player.name} te défie en ${mode === 'country' ? 'Duel Pays (7 erreurs)' : 'Petit Bac'} dans le salon ${room.code} !`,
+      title: `Nouveau défi ${modeLabel}`,
+      body: `${player.name} te défie en ${modeLabel} dans le salon ${room.code} !`,
       url: `/?room=${encodeURIComponent(room.code)}`
     });
 
@@ -1770,6 +2086,22 @@ async function handleApi(req, res, urlObj) {
     return sendJson(res, 200, { hit: false, penalty: 3, state: buildRoomState(room, playerId) });
   }
 
+  // Checkers Duel: Make a move
+  if (pathname === '/api/duel/checkers/move') {
+    const duel = room.duels.find((d) => d.id === body.duelId);
+    if (!duel || duel.mode !== 'checkers' || duel.status !== 'playing' || !duel.participantIds.includes(playerId)) {
+      return sendJson(res, 400, { error: 'Duel Dames non actif.' });
+    }
+    const from = Array.isArray(body.from) ? body.from.map(Number) : null;
+    const to = Array.isArray(body.to) ? body.to.map(Number) : null;
+    if (!from || !to || from.length !== 2 || to.length !== 2) {
+      return sendJson(res, 400, { error: 'Coordonnées invalides.' });
+    }
+    const resMove = applyCheckersMove(room, duel, playerId, from, to, false);
+    if (resMove.error) return sendJson(res, 400, { error: resMove.error });
+    return sendJson(res, 200, { ...resMove, state: buildRoomState(room, playerId) });
+  }
+
   // Respond to Challenge
   if (pathname === '/api/duel/respond') {
     const duel = room.duels.find((d) => d.id === body.duelId);
@@ -1833,6 +2165,17 @@ async function handleApi(req, res, urlObj) {
       return sendJson(res, 400, { error: 'Aucun duel actif à abandonner.' });
     }
     clearDuelTimer(duel.id);
+
+    if (duel.mode === 'checkers') {
+      const oppId = duel.participantIds.find((id) => id !== playerId);
+      duel.status = 'review';
+      duel.checkersWinnerId = oppId || null;
+      duel.checkersEndReason = 'forfeit';
+      addActivity(room, 'win', `${room.players[oppId]?.name || 'Adversaire'} gagne le Duel Dames #${duel.number} (abandon de ${player.name})`);
+      saveStore();
+      broadcast(room.code, { type: 'DUEL_REVIEW', duelId: duel.id, participantIds: duel.participantIds });
+      return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+    }
 
     if (duel.mode === 'country') {
       const oppId = duel.participantIds.find((id) => id !== playerId);

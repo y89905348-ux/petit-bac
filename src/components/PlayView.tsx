@@ -22,11 +22,15 @@ import {
   Radio,
   Eye,
   MessageSquare,
-  Search
+  Search,
+  Globe2,
+  Grid2X2,
+  Crown
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Avatar } from './Avatar';
 import { CountryDuelView } from './CountryDuelView';
+import { CheckersDuelView } from './CheckersDuelView';
 import { ConfirmModal } from './ConfirmModal';
 import { apiPost, formatTimer, normalizeWord } from '../lib/api';
 import { SFX } from '../lib/sound';
@@ -62,7 +66,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
   onStopTriggered,
   liveAnswersRef
 }) => {
-  const [duelMode, setDuelMode] = useState<'bac' | 'country'>('bac');
+  const [duelMode, setDuelMode] = useState<'bac' | 'country' | 'checkers'>('bac');
   const [selectedTargets, setSelectedTargets] = useState<string[]>([]);
   const [playerFilter, setPlayerFilter] = useState<'all' | 'online'>('all');
   const [playerSearch, setPlayerSearch] = useState('');
@@ -131,6 +135,30 @@ export const PlayView: React.FC<PlayViewProps> = ({
       SFX.tick();
     } catch {}
   };
+
+  // --- ROUTE CHECKERS DUEL (PLAYING / REVIEW) ---
+  if (activeDuel && activeDuel.mode === 'checkers') {
+    return (
+      <CheckersDuelView
+        duel={activeDuel}
+        state={state}
+        session={session}
+        onStateChange={onStateChange}
+        onClearReview={onClearReview}
+      />
+    );
+  }
+  if (reviewDuel && reviewDuel.mode === 'checkers') {
+    return (
+      <CheckersDuelView
+        duel={reviewDuel}
+        state={state}
+        session={session}
+        onStateChange={onStateChange}
+        onClearReview={onClearReview}
+      />
+    );
+  }
 
   // --- ROUTE COUNTRY DUEL (PICKING / PLAYING / REVIEW) ---
   if (activeDuel && activeDuel.mode === 'country') {
@@ -657,7 +685,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
     .map((p) => p.name);
 
   const toggleTarget = (id: string) => {
-    if (duelMode === 'country') {
+    if (duelMode === 'country' || duelMode === 'checkers') {
       setSelectedTargets((prev) => (prev.includes(id) ? [] : [id]));
     } else {
       setSelectedTargets((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -671,7 +699,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
       const data = await apiPost('/api/duel/challenge', session, { mode: duelMode, targetIds: targets });
       setSelectedTargets([]);
       onStateChange(data.state);
-      toast.success(duelMode === 'country' ? 'Défi Duel Pays envoyé' : 'Défi Petit Bac envoyé');
+      toast.success(
+        duelMode === 'country'
+          ? 'Défi Duel Pays envoyé'
+          : duelMode === 'checkers'
+            ? 'Défi Dames envoyé'
+            : 'Défi Petit Bac envoyé'
+      );
     } catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
   };
 
@@ -776,6 +810,85 @@ export const PlayView: React.FC<PlayViewProps> = ({
         </div>
       </motion.div>
 
+      {/* VISUAL 3-CARD GAME HUB (front and center!) */}
+      <div>
+        <div className="mb-2 flex items-center justify-between px-0.5">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">
+            Choisis ton jeu
+          </span>
+          {duelMode === 'bac' && (
+            <button
+              type="button"
+              onClick={() => setRulesOpen(true)}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-300 hover:text-indigo-200"
+            >
+              <SlidersHorizontal className="h-3 w-3" />
+              Catégories ({state.selectedCategories.length})
+            </button>
+          )}
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          {[
+            {
+              id: 'bac' as const,
+              title: 'Petit Bac',
+              sub: 'Multi · Rapidité',
+              Icon: Swords,
+              activeRing: 'border-indigo-400 bg-gradient-to-br from-indigo-600/35 via-indigo-950/80 to-zinc-950 shadow-lg shadow-indigo-500/20',
+              iconBg: 'bg-indigo-500/25 text-indigo-300',
+              badge: 'bg-indigo-500/20 text-indigo-200'
+            },
+            {
+              id: 'country' as const,
+              title: 'Duel Pays',
+              sub: '1v1 · 7 erreurs',
+              Icon: Globe2,
+              activeRing: 'border-emerald-400 bg-gradient-to-br from-emerald-600/30 via-emerald-950/75 to-zinc-950 shadow-lg shadow-emerald-500/20',
+              iconBg: 'bg-emerald-500/25 text-emerald-300',
+              badge: 'bg-emerald-500/20 text-emerald-200'
+            },
+            {
+              id: 'checkers' as const,
+              title: 'Dames',
+              sub: '1v1 · Plateau 8×8',
+              Icon: Grid2X2,
+              activeRing: 'border-amber-400 bg-gradient-to-br from-amber-500/30 via-amber-950/75 to-zinc-950 shadow-lg shadow-amber-500/20',
+              iconBg: 'bg-amber-500/25 text-amber-300',
+              badge: 'bg-amber-500/20 text-amber-200'
+            }
+          ].map(({ id, title, sub, Icon, activeRing, iconBg, badge }) => {
+            const active = duelMode === id;
+            return (
+              <motion.button
+                key={id}
+                type="button"
+                whileTap={{ scale: 0.95 }}
+                onClick={() => {
+                  setDuelMode(id);
+                  if (id !== 'bac') setSelectedTargets([]);
+                }}
+                className={`relative overflow-hidden rounded-2xl border p-3 text-left transition ${
+                  active
+                    ? activeRing
+                    : 'border-zinc-800/90 bg-surface-900/90 hover:border-zinc-700'
+                }`}
+              >
+                <div className={`flex h-9 w-9 items-center justify-center rounded-xl ${iconBg}`}>
+                  <Icon className="h-4.5 w-4.5" />
+                </div>
+                <div className="mt-2.5 text-xs font-bold text-white">{title}</div>
+                <div className="mt-0.5 text-[10px] font-medium text-zinc-400">{sub}</div>
+                {active && (
+                  <span className={`absolute right-2 top-2 flex h-4 w-4 items-center justify-center rounded-full ${badge}`}>
+                    <Check className="h-2.5 w-2.5" />
+                  </span>
+                )}
+              </motion.button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* LIVE MATCHES BANNER (SPECTATOR MODE) */}
       {(state.liveDuels || []).length > 0 && (
         <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-3.5">
@@ -797,9 +910,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     {ld.participants.map((p) => p.name).join(' vs ')}
                   </div>
                   <div className="text-[11px] text-zinc-400">
-                    {ld.mode === 'country'
-                      ? `Duel Pays #${ld.number} · ${ld.status === 'picking' ? 'Choix des pays...' : 'En cours'}`
-                      : `Petit Bac #${ld.number} · Lettre ${ld.letter}`}
+                    {ld.mode === 'checkers'
+                      ? `Duel Dames #${ld.number} · En cours`
+                      : ld.mode === 'country'
+                        ? `Duel Pays #${ld.number} · ${ld.status === 'picking' ? 'Choix des pays...' : 'En cours'}`
+                        : `Petit Bac #${ld.number} · Lettre ${ld.letter}`}
                   </div>
                 </div>
                 <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-rose-500/20 px-2.5 py-1 text-[11px] font-semibold text-rose-200">
@@ -819,7 +934,12 @@ export const PlayView: React.FC<PlayViewProps> = ({
           <div key={ch.id} className="rounded-2xl border border-indigo-500/40 bg-indigo-500/10 p-4">
             <div className="flex items-center justify-between">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-indigo-300">
-                <Swords className="h-3.5 w-3.5" /> {ch.mode === 'country' ? 'Défi Duel Pays (7 err.)' : 'Défi Petit Bac'}
+                <Swords className="h-3.5 w-3.5" />{' '}
+                {ch.mode === 'country'
+                  ? 'Défi Duel Pays (7 err.)'
+                  : ch.mode === 'checkers'
+                    ? 'Défi Dames (8×8)'
+                    : 'Défi Petit Bac'}
               </span>
               <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-[11px] font-semibold text-indigo-200">
                 {ch.acceptedIds.length}/{ch.participants.length} prêts
@@ -918,7 +1038,10 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 <Zap className="h-4 w-4 text-white" />
               </div>
               <div>
-                <div className="text-xs font-bold">Partie rapide · {duelMode === 'country' ? 'Duel Pays' : 'Petit Bac'}</div>
+                <div className="text-xs font-bold">
+                  Partie rapide ·{' '}
+                  {duelMode === 'country' ? 'Duel Pays' : duelMode === 'checkers' ? 'Dames 8×8' : 'Petit Bac'}
+                </div>
                 <div className="text-[10px] text-indigo-100/80">
                   Lance immédiatement contre un joueur en ligne
                 </div>
@@ -927,28 +1050,6 @@ export const PlayView: React.FC<PlayViewProps> = ({
             <Swords className="h-4 w-4 shrink-0 text-white/90" />
           </motion.button>
         )}
-
-        {/* Game Mode Selector: Petit Bac vs Duel Pays */}
-        <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-surface-950 p-1">
-          <button
-            type="button"
-            onClick={() => { setDuelMode('bac'); setSelectedTargets([]); }}
-            className={`rounded-lg py-2 text-xs font-semibold transition ${
-              duelMode === 'bac' ? 'bg-surface-800 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            Petit Bac
-          </button>
-          <button
-            type="button"
-            onClick={() => { setDuelMode('country'); setSelectedTargets((prev) => prev.slice(0, 1)); }}
-            className={`rounded-lg py-2 text-xs font-semibold transition ${
-              duelMode === 'country' ? 'bg-surface-800 text-white shadow-sm' : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            Duel Pays · 7 err.
-          </button>
-        </div>
 
         {others.length === 0 ? (
           <div className="rounded-xl border border-dashed border-zinc-800 bg-surface-950/60 px-4 py-6 text-center">
@@ -1014,7 +1115,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   const sel = selectedTargets.includes(p.id);
                   const busy = Boolean(p.inDuel);
 
-                  if (duelMode === 'country') {
+                  if (duelMode === 'country' || duelMode === 'checkers') {
                     return (
                       <motion.div
                         key={p.id}
@@ -1128,7 +1229,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     <Radio className="h-3.5 w-3.5 animate-pulse" />
                   )}
                   {isFinished ? 'Duel terminé' : 'Spectateur'} ·{' '}
-                  {spec.mode === 'country' ? `Duel Pays #${spec.number}` : `Petit Bac #${spec.number}`}
+                  {spec.mode === 'checkers'
+                    ? `Dames #${spec.number}`
+                    : spec.mode === 'country'
+                      ? `Duel Pays #${spec.number}`
+                      : `Petit Bac #${spec.number}`}
                 </span>
                 <button
                   type="button"
@@ -1151,15 +1256,21 @@ export const PlayView: React.FC<PlayViewProps> = ({
                           {spec.winner.name} remporte le duel !
                         </h3>
                         <p className="mt-0.5 text-xs text-zinc-400">
-                          {spec.mode === 'country'
-                            ? spec.countryEndReason === 'direct_guess'
-                              ? 'Coup de Maître (+40 pts)'
-                              : spec.countryEndReason === 'forfeit'
-                                ? 'Victoire par abandon'
-                                : spec.countryEndReason === 'max_errors'
-                                  ? 'Adversaire éliminé (7 erreurs)'
-                                  : 'Pays adverse reconstruit'
-                            : `Lettre ${spec.letter} · ${spec.winner.score} pts`}
+                          {spec.mode === 'checkers'
+                            ? spec.checkersEndReason === 'forfeit'
+                              ? 'Victoire par abandon'
+                              : spec.checkersEndReason === 'no_moves'
+                                ? 'Adversaire bloqué'
+                                : 'Tous les pions capturés'
+                            : spec.mode === 'country'
+                              ? spec.countryEndReason === 'direct_guess'
+                                ? 'Coup de Maître (+40 pts)'
+                                : spec.countryEndReason === 'forfeit'
+                                  ? 'Victoire par abandon'
+                                  : spec.countryEndReason === 'max_errors'
+                                    ? 'Adversaire éliminé (7 erreurs)'
+                                    : 'Pays adverse reconstruit'
+                              : `Lettre ${spec.letter} · ${spec.winner.score} pts`}
                         </p>
                       </div>
                     ) : (
@@ -1225,7 +1336,40 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     {spec.participants.map((p) => p.name).join(' vs ')}
                   </h3>
 
-                  {spec.mode === 'country' ? (
+                  {spec.mode === 'checkers' && spec.spectatorCheckers ? (
+                    <div className="mt-3 space-y-2.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-semibold text-indigo-300">
+                          {spec.spectatorCheckers.p1Name} ({spec.spectatorCheckers.p1Pieces})
+                        </span>
+                        <span className="font-semibold text-amber-300">
+                          {spec.spectatorCheckers.p2Name} ({spec.spectatorCheckers.p2Pieces})
+                        </span>
+                      </div>
+                      <div className="grid aspect-square w-full max-w-[260px] mx-auto grid-cols-8 overflow-hidden rounded-lg border border-zinc-800">
+                        {spec.spectatorCheckers.board.map((row, r) =>
+                          row.map((cell, c) => (
+                            <div
+                              key={`${r}-${c}`}
+                              className={`flex aspect-square items-center justify-center ${
+                                (r + c) % 2 === 1 ? 'bg-zinc-900' : 'bg-zinc-800/40'
+                              }`}
+                            >
+                              {cell && (
+                                <div
+                                  className={`flex h-[75%] w-[75%] items-center justify-center rounded-full ${
+                                    cell.p === 1 ? 'bg-indigo-500' : 'bg-amber-500'
+                                  }`}
+                                >
+                                  {cell.k && <Crown className="h-2.5 w-2.5 text-white" />}
+                                </div>
+                              )}
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  ) : spec.mode === 'country' ? (
                     <div className="mt-4 space-y-3">
                       {spec.status === 'picking' ? (
                         <p className="text-xs text-zinc-400">Les joueurs choisissent leur pays secret...</p>

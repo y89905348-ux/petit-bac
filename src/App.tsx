@@ -207,7 +207,7 @@ export const App: React.FC = () => {
         if (msg.type === 'CHALLENGE' && msg.targetIds?.includes(myId)) {
           SFX.challenge();
           vibrate([120, 60, 120]);
-          const modeLbl = msg.mode === 'country' ? 'Duel Pays' : 'Petit Bac';
+          const modeLbl = msg.mode === 'country' ? 'Duel Pays' : msg.mode === 'checkers' ? 'Dames' : 'Petit Bac';
           toast(`${msg.challengerName} te défie en ${modeLbl}`, {
             action: { label: 'Voir', onClick: () => setTab('play') }
           });
@@ -223,18 +223,31 @@ export const App: React.FC = () => {
           const active = fresh?.activeDuel;
           const opp = active?.participants.find((p) => p.id !== myId);
           setVersus({
-            mode: msg.mode === 'country' ? 'country' : 'bac',
+            mode: msg.mode === 'country' ? 'country' : msg.mode === 'checkers' ? 'checkers' : 'bac',
             number: msg.number,
             leftName: sessionRef.current.name || 'Toi',
             rightName: opp?.name || 'Adversaire'
           });
           window.setTimeout(() => {
             setVersus(null);
-            if (msg.mode !== 'country' && msg.letter) {
+            if (msg.mode !== 'country' && msg.mode !== 'checkers' && msg.letter) {
               runRoulette(msg.letter, msg.number);
             }
           }, 1450);
-          pushInAppNotif(`Duel #${msg.number} lancé`, msg.mode === 'country' ? 'Choisis ton pays secret' : `Lettre tirée : ${msg.letter}`);
+          pushInAppNotif(
+            `Duel #${msg.number} lancé`,
+            msg.mode === 'country'
+              ? 'Choisis ton pays secret'
+              : msg.mode === 'checkers'
+                ? 'Plateau 8×8 prêt — à vous de jouer'
+                : `Lettre tirée : ${msg.letter}`
+          );
+        } else if (msg.type === 'CHECKERS_MOVE') {
+          if (msg.nextPlayerId === myId) {
+            SFX.tick();
+            vibrate(50);
+          }
+          await refreshState();
         } else if (msg.type === 'COUNTRY_TURN') {
           if (msg.nextPlayerId === myId) {
             SFX.tick();
@@ -836,7 +849,11 @@ export const App: React.FC = () => {
             >
               <div className="mx-auto inline-flex items-center gap-1.5 rounded-full border border-indigo-500/30 bg-indigo-500/15 px-3 py-1 text-[11px] font-bold uppercase tracking-wider text-indigo-300">
                 <Swords className="h-3.5 w-3.5" />
-                {incomingChallenge.mode === 'country' ? 'Défi Duel Pays · 7 err.' : 'Défi Petit Bac'}
+                {incomingChallenge.mode === 'country'
+                  ? 'Défi Duel Pays · 7 err.'
+                  : incomingChallenge.mode === 'checkers'
+                    ? 'Défi Dames · 8×8'
+                    : 'Défi Petit Bac'}
               </div>
 
               <div className="mt-4 flex flex-col items-center">

@@ -1,10 +1,10 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Swords, Globe2 } from 'lucide-react';
+import { Swords, Globe2, Grid2X2 } from 'lucide-react';
 import { Avatar } from './Avatar';
 
 export interface VersusData {
-  mode: 'bac' | 'country';
+  mode: 'bac' | 'country' | 'checkers';
   number: number;
   leftName: string;
   rightName: string;
@@ -40,7 +40,11 @@ export const VersusOverlay: React.FC<Props> = ({ data }) => {
             transition={{ type: 'spring', stiffness: 420, damping: 24 }}
             className="mb-8 inline-flex items-center gap-2 rounded-full border border-indigo-500/40 bg-indigo-500/15 px-3.5 py-1 text-xs font-bold uppercase tracking-widest text-indigo-300"
           >
-            {data.mode === 'country' ? (
+            {data.mode === 'checkers' ? (
+              <>
+                <Grid2X2 className="h-3.5 w-3.5" /> Duel Dames #{data.number}
+              </>
+            ) : data.mode === 'country' ? (
               <>
                 <Globe2 className="h-3.5 w-3.5" /> Duel Pays #{data.number}
               </>

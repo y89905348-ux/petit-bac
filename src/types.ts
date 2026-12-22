@@ -85,10 +85,46 @@ export interface CountryDuelInfo {
   oppProgress: { found: number; total: number };
 }
 
+export interface CheckersPiece {
+  p: 1 | 2;
+  k: boolean;
+}
+
+export interface CheckersMove {
+  from: [number, number];
+  to: [number, number];
+  captured: [number, number] | null;
+}
+
+export interface CheckersDuelInfo {
+  board: Array<Array<CheckersPiece | null>>;
+  mySide: 1 | 2;
+  p1Id: string;
+  p2Id: string;
+  opponentId: string;
+  opponentName: string;
+  turnPlayerId: string | null;
+  turnEndsAt?: number | null;
+  turnDurationSec?: number;
+  isMyTurn: boolean;
+  forcedFrom: [number, number] | null;
+  legalMoves: CheckersMove[];
+  lastMove: {
+    from: [number, number];
+    to: [number, number];
+    captured: [number, number] | null;
+    promoted?: boolean;
+    byId: string;
+    isAuto?: boolean;
+  } | null;
+  myPieces: number;
+  oppPieces: number;
+}
+
 export interface DuelSummary {
   id: string;
   number: number;
-  mode?: 'bac' | 'country';
+  mode?: 'bac' | 'country' | 'checkers';
   status: 'pending' | 'picking' | 'playing' | 'stopping' | 'review' | 'declined';
   letter: string | null;
   aiChecked?: boolean;
@@ -104,8 +140,18 @@ export interface DuelSummary {
   stoppedByName: string | null;
   stoppedReason: 'player' | 'timeout' | null;
   countryEndReason?: 'solved' | 'direct_guess' | 'max_errors' | 'forfeit' | null;
+  checkersEndReason?: 'captured_all' | 'no_moves' | 'forfeit' | null;
   revealedCountries?: Record<string, string> | null;
   countryDuel?: CountryDuelInfo;
+  checkersDuel?: CheckersDuelInfo;
+  spectatorCheckers?: {
+    board: Array<Array<CheckersPiece | null>>;
+    p1Name: string;
+    p2Name: string;
+    p1Pieces: number;
+    p2Pieces: number;
+    lastMove: CheckersDuelInfo['lastMove'];
+  };
   ranking: Array<DuelParticipant & { score: number }>;
   winner: (DuelParticipant & { score: number }) | null;
   evaluation: Record<string, DuelEvalPlayer> | null;
