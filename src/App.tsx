@@ -243,6 +243,16 @@ export const App: React.FC = () => {
             pushInAppNotif('À ton tour (Duel Pays)', `${msg.fromName} a proposé "${msg.letter}"`);
           }
           await refreshState();
+        } else if (msg.type === 'COUNTRY_TIMEOUT') {
+          if (msg.participantIds?.includes(myId)) {
+            SFX.tick();
+            toast(
+              msg.nextPlayerId === myId
+                ? `Temps écoulé pour ${msg.timedOutName} — à ton tour !`
+                : 'Temps écoulé — ton tour est passé !'
+            );
+          }
+          await refreshState();
         } else if (msg.type === 'DUEL_STOP' && msg.participantIds?.includes(myId)) {
           SFX.stop();
           vibrate([200, 80, 200]);

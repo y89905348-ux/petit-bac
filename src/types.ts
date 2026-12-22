@@ -73,6 +73,8 @@ export interface CountryDuelInfo {
   opponentId: string | null;
   opponentName: string;
   turnPlayerId: string | null;
+  turnEndsAt?: number | null;
+  turnDurationSec?: number;
   isMyTurn: boolean;
   maskedOpponentCountry: Array<string | null>;
   myGuessed: string[];
@@ -101,7 +103,7 @@ export interface DuelSummary {
   stoppedById: string | null;
   stoppedByName: string | null;
   stoppedReason: 'player' | 'timeout' | null;
-  countryEndReason?: 'solved' | 'max_errors' | 'forfeit' | null;
+  countryEndReason?: 'solved' | 'direct_guess' | 'max_errors' | 'forfeit' | null;
   revealedCountries?: Record<string, string> | null;
   countryDuel?: CountryDuelInfo;
   ranking: Array<DuelParticipant & { score: number }>;

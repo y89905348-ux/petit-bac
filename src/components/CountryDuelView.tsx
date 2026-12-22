@@ -8,7 +8,10 @@ import {
   Wand2,
   Trophy,
   RotateCcw,
-  ShieldAlert
+  ShieldAlert,
+  Clock,
+  Target,
+  Send
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Avatar } from './Avatar';
@@ -43,6 +46,9 @@ export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
   const [busy, setBusy] = useState(false);
   const [shakeKey, setShakeKey] = useState(0);
   const [confirmAbandonOpen, setConfirmAbandonOpen] = useState(false);
+  const [guessOpen, setGuessOpen] = useState(false);
+  const [countryAttempt, setCountryAttempt] = useState('');
+  const [turnSecLeft, setTurnSecLeft] = useState<number | null>(null);
   const confettiRef = useRef<string | null>(null);
   const me = state.me!;
   const countries = state.countries || [];
@@ -53,6 +59,27 @@ export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
       fireVictoryConfetti();
     }
   }, [duel.status, duel.id, duel.winner?.id, me.id]);
+
+  // Live 20s turn countdown
+  const turnEndsAt = duel.countryDuel?.turnEndsAt || null;
+  const turnDurationSec = duel.countryDuel?.turnDurationSec || 20;
+  useEffect(() => {
+    if (duel.status !== 'playing' || !turnEndsAt) {
+      setTurnSecLeft(null);
+      return;
+    }
+    const tick = () => {
+      setTurnSecLeft(Math.max(0, (turnEndsAt - Date.now()) / 1000));
+    };
+    tick();
+    const iv = window.setInterval(tick, 200);
+    return () => window.clearInterval(iv);
+  }, [duel.status, turnEndsAt]);
+
+  // Close guess input if turn switches away
+  useEffect(() => {
+    if (!duel.countryDuel?.isMyTurn) setGuessOpen(false);
+  }, [duel.countryDuel?.isMyTurn]);
 
   const filteredCountries = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -224,6 +251,39 @@ export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
       }
     };
 
+    const submitFullCountry = async (e: React.FormEvent) => {
+      e.preventDefault();
+      const attempt = countryAttempt.trim();
+      if (!attempt || !info.isMyTurn || busy) return;
+      setBusy(true);
+      try {
+        const data = await apiPost<{ hit: boolean; bonusPts?: number; bonusCredits?: number; state: RoomState }>(
+          '/api/duel/country/guess-country',
+          session,
+          { duelId: duel.id, country: attempt }
+        );
+        setCountryAttempt('');
+        setGuessOpen(false);
+        if (data.hit) {
+          SFX.win();
+          toast.success(`Coup de Maître ! +${data.bonusPts || 40} pts & +${data.bonusCredits || 30} crédits !`);
+        } else {
+          SFX.stop();
+          setShakeKey((k) => k + 1);
+          toast.error(`Raté ! "${attempt}" n'est pas le bon pays (+3 erreurs)`);
+        }
+        onStateChange(data.state);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Erreur');
+      } finally {
+        setBusy(false);
+      }
+    };
+
+    const turnPct =
+      turnSecLeft !== null ? Math.min(100, Math.max(0, (turnSecLeft / Math.max(1, turnDurationSec)) * 100)) : 100;
+    const isUrgent = turnSecLeft !== null && turnSecLeft <= 5;
+
     return (
       <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
         {/* Turn & Match Header with error-shake */}
@@ -238,16 +298,44 @@ export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
               <Globe className="h-4 w-4 text-indigo-400" />
               <span className="text-sm font-semibold text-white">Duel Pays #{duel.number}</span>
             </div>
-            <span
-              className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                info.isMyTurn
-                  ? 'bg-indigo-500 text-white shadow-md shadow-indigo-500/30'
-                  : 'bg-zinc-800 text-zinc-400'
-              }`}
-            >
-              {info.isMyTurn ? "C'est ton tour" : `Tour de ${info.opponentName}`}
-            </span>
+            <div className="flex items-center gap-2">
+              {turnSecLeft !== null && (
+                <motion.span
+                  animate={isUrgent ? { scale: [1, 1.12, 1] } : { scale: 1 }}
+                  transition={isUrgent ? { repeat: Infinity, duration: 0.65 } : undefined}
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold tabular-nums ${
+                    isUrgent
+                      ? 'bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/50'
+                      : 'bg-zinc-800 text-zinc-200'
+                  }`}
+                >
+                  <Clock className="h-3 w-3" />
+                  {Math.ceil(turnSecLeft)}s
+                </motion.span>
+              )}
+              <span
+                className={`rounded-full px-3 py-1 text-xs font-semibold ${
+                  info.isMyTurn
+                    ? 'bg-indigo-500 text-white shadow-md shadow-indigo-500/30'
+                    : 'bg-zinc-800 text-zinc-400'
+                }`}
+              >
+                {info.isMyTurn ? "C'est ton tour" : `Tour de ${info.opponentName}`}
+              </span>
+            </div>
           </div>
+
+          {/* 20s Turn Progress Bar */}
+          {turnSecLeft !== null && (
+            <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
+              <div
+                className={`h-full rounded-full transition-all duration-200 ${
+                  isUrgent ? 'bg-rose-500' : info.isMyTurn ? 'bg-indigo-500' : 'bg-zinc-500'
+                }`}
+                style={{ width: `${turnPct}%` }}
+              />
+            </div>
+          )}
 
           {/* 7-Error Gauge */}
           <div className="mt-4">
@@ -313,6 +401,71 @@ export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
             <Wand2 className="h-3.5 w-3.5" />
             Indice ({inv.autofill})
           </button>
+        </div>
+
+        {/* Free-Text Full Country Guess (Risk-Reward: +40 pts / +30 cr or +3 errors) */}
+        <div className="rounded-2xl border border-zinc-800/90 bg-surface-900 p-3">
+          {!guessOpen ? (
+            <button
+              type="button"
+              disabled={!info.isMyTurn || busy}
+              onClick={() => setGuessOpen(true)}
+              className="flex w-full items-center justify-between rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-left transition hover:bg-amber-500/15 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <div className="flex items-center gap-2.5">
+                <Target className="h-4 w-4 text-amber-400" />
+                <div>
+                  <div className="text-xs font-bold text-amber-200">Tenter le pays entier</div>
+                  <div className="text-[10px] text-amber-300/75">
+                    +40 pts & +30 crédits si juste · +3 erreurs si raté
+                  </div>
+                </div>
+              </div>
+              <span className="rounded-lg bg-amber-500/20 px-2 py-1 text-[11px] font-bold text-amber-300">
+                Tenter
+              </span>
+            </button>
+          ) : (
+            <form onSubmit={submitFullCountry} className="space-y-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-amber-300">
+                  Écris le pays de tête (zéro suggestion)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => { setGuessOpen(false); setCountryAttempt(''); }}
+                  className="text-zinc-400 hover:text-white"
+                >
+                  Annuler
+                </button>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  autoFocus
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  maxLength={40}
+                  value={countryAttempt}
+                  onChange={(e) => setCountryAttempt(e.target.value)}
+                  placeholder="Nom exact du pays..."
+                  className="flex-1 rounded-xl border border-amber-500/40 bg-surface-950 px-3 py-2.5 text-sm text-white placeholder-zinc-600 outline-none focus:border-amber-400"
+                />
+                <button
+                  type="submit"
+                  disabled={!countryAttempt.trim() || busy}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-bold text-zinc-950 hover:bg-amber-400 disabled:opacity-40"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  Valider
+                </button>
+              </div>
+              <p className="text-[10px] text-zinc-500">
+                Attention : une mauvaise réponse coûte immédiatement <strong className="text-rose-400">+3 erreurs</strong> sur tes 7.
+              </p>
+            </form>
+          )}
         </div>
 
         {/* AZERTY Keyboard */}
@@ -405,11 +558,13 @@ export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
             <Avatar name={winner.name} size="lg" />
             <h2 className="mt-3 text-xl font-bold text-white">{winner.name} remporte le duel</h2>
             <p className="mt-1 text-xs text-zinc-400">
-              {duel.countryEndReason === 'max_errors'
-                ? 'Adversaire éliminé (7 erreurs atteintes)'
-                : duel.countryEndReason === 'forfeit'
-                  ? 'Victoire par abandon'
-                  : 'Pays adverse reconstruit en premier'}
+              {duel.countryEndReason === 'direct_guess'
+                ? 'Coup de Maître ! Pays deviné directement (+40 pts · +30 crédits)'
+                : duel.countryEndReason === 'max_errors'
+                  ? 'Adversaire éliminé (7 erreurs atteintes)'
+                  : duel.countryEndReason === 'forfeit'
+                    ? 'Victoire par abandon'
+                    : 'Pays adverse reconstruit en premier'}
             </p>
           </div>
         )}

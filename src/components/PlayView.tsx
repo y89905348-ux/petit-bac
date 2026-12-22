@@ -1168,11 +1168,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
                         </h3>
                         <p className="mt-0.5 text-xs text-zinc-400">
                           {spec.mode === 'country'
-                            ? spec.countryEndReason === 'forfeit'
-                              ? 'Victoire par abandon'
-                              : spec.countryEndReason === 'max_errors'
-                                ? 'Adversaire éliminé (7 erreurs)'
-                                : 'Pays adverse reconstruit'
+                            ? spec.countryEndReason === 'direct_guess'
+                              ? 'Coup de Maître (+40 pts)'
+                              : spec.countryEndReason === 'forfeit'
+                                ? 'Victoire par abandon'
+                                : spec.countryEndReason === 'max_errors'
+                                  ? 'Adversaire éliminé (7 erreurs)'
+                                  : 'Pays adverse reconstruit'
                             : `Lettre ${spec.letter} · ${spec.winner.score} pts`}
                         </p>
                       </div>
