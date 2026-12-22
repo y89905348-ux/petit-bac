@@ -167,9 +167,36 @@ function broadcast(roomCode, eventObj) {
   }
 }
 
+const BOT_PROFILES = [
+  { id: 'bot_leo', name: 'Léo', avatar: 'L', isBot: true, botDifficulty: 'facile' },
+  { id: 'bot_maya', name: 'Maya', avatar: 'M', isBot: true, botDifficulty: 'normal' },
+  { id: 'bot_kael', name: 'Kael', avatar: 'K', isBot: true, botDifficulty: 'expert' }
+];
+
+const botTimers = new Map(); // duelId -> Set<Timeout>
+
+function trackBotTimer(duelId, fn, ms) {
+  const set = botTimers.get(duelId) || new Set();
+  botTimers.set(duelId, set);
+  const tid = setTimeout(() => {
+    set.delete(tid);
+    fn();
+  }, ms);
+  set.add(tid);
+  return tid;
+}
+
+function clearBotTimers(duelId) {
+  const set = botTimers.get(duelId);
+  if (!set) return;
+  for (const tid of set) clearTimeout(tid);
+  botTimers.delete(duelId);
+}
+
 function clearDuelTimer(duelId) {
   const t = duelTimers.get(duelId);
   if (t) { clearTimeout(t); duelTimers.delete(duelId); }
+  clearBotTimers(duelId);
 }
 
 // --- Helpers ---
@@ -206,6 +233,28 @@ function getRoomCategories(room) {
   return [...CATEGORIES, ...(room.customCategories || [])];
 }
 
+function ensureRoomBots(room) {
+  let changed = false;
+  for (const bp of BOT_PROFILES) {
+    if (!room.players[bp.id]) {
+      room.players[bp.id] = {
+        id: bp.id,
+        name: bp.name,
+        avatar: bp.avatar,
+        isBot: true,
+        botDifficulty: bp.botDifficulty,
+        joinedAt: Date.now()
+      };
+      changed = true;
+    } else if (!room.players[bp.id].isBot) {
+      room.players[bp.id].isBot = true;
+      room.players[bp.id].botDifficulty = bp.botDifficulty;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 function getOrCreateRoom(rawCode) {
   const code = normalizeRoomCode(rawCode);
   if (!store.rooms[code]) {
@@ -218,12 +267,16 @@ function getOrCreateRoom(rawCode) {
       roundDurationSec: 120,
       usedLetters: [],
       duels: [],
-      activity: []
+      activity: [],
+      chat: []
     };
+    ensureRoomBots(store.rooms[code]);
     saveStore();
   }
   if (!Array.isArray(store.rooms[code].customCategories)) store.rooms[code].customCategories = [];
   if (!Array.isArray(store.rooms[code].activity)) store.rooms[code].activity = [];
+  if (!Array.isArray(store.rooms[code].chat)) store.rooms[code].chat = [];
+  if (ensureRoomBots(store.rooms[code])) saveStore();
   return store.rooms[code];
 }
 
@@ -567,7 +620,9 @@ function computeLeaderboard(room) {
         id: p.id,
         name: p.name,
         avatar: p.avatar,
-        online: onlineSet.has(p.id),
+        isBot: Boolean(p.isBot),
+        botDifficulty: p.botDifficulty || null,
+        online: Boolean(p.isBot) || onlineSet.has(p.id),
         inDuel: inDuelSet.has(p.id),
         totalScore: s.totalScore,
         wins: s.wins,
@@ -587,6 +642,185 @@ function computeLeaderboard(room) {
 
   if (list[0] && list[0].totalScore > 0) list[0].badges.unshift('Leader');
   return list;
+}
+
+// --- AI Bot Gameplay Engine ---
+
+const FR_LETTER_ORDER = 'EAINRSOTLUCMDPBGHVKFZYJQXW'.split('');
+
+function pickBotCountryLetter(botDifficulty, oppSecret, myCState) {
+  const guessedSet = new Set(myCState.guessed || []);
+  const unguessed = FR_LETTER_ORDER.filter((l) => !guessedSet.has(l));
+  if (unguessed.length === 0) return null;
+
+  const smartChance = botDifficulty === 'expert' ? 0.85 : botDifficulty === 'normal' ? 0.55 : 0.25;
+  if (Math.random() < smartChance) {
+    // Filter candidate countries matching revealed pattern & no missed letters
+    const misses = new Set((myCState.guessed || []).filter((l) => !oppSecret.norm.includes(l)));
+    const targetLen = oppSecret.norm.length;
+    const candidates = COUNTRIES.map((c) => normalizeCountry(c)).filter((norm) => {
+      if (norm.length !== targetLen) return false;
+      for (let i = 0; i < targetLen; i++) {
+        const ch = oppSecret.norm[i];
+        if (guessedSet.has(ch) && norm[i] !== ch) return false;
+        if (!guessedSet.has(ch) && guessedSet.has(norm[i])) return false;
+      }
+      for (const m of misses) if (norm.includes(m)) return false;
+      return true;
+    });
+    if (candidates.length > 0) {
+      const freq = {};
+      for (const cand of candidates) {
+        for (const ch of new Set(cand.split(''))) {
+          if (!guessedSet.has(ch)) freq[ch] = (freq[ch] || 0) + 1;
+        }
+      }
+      const best = Object.entries(freq).sort((a, b) => b[1] - a[1])[0];
+      if (best) return best[0];
+    }
+  }
+  if (botDifficulty === 'facile') {
+    return unguessed[Math.floor(Math.random() * unguessed.length)];
+  }
+  // Normal/Expert fallback: French frequency order with slight randomness
+  const topPool = unguessed.slice(0, Math.min(5, unguessed.length));
+  return topPool[Math.floor(Math.random() * topPool.length)];
+}
+
+function scheduleBotCountryGuess(room, duel, botId) {
+  const bot = room.players[botId];
+  if (!bot || !bot.isBot) return;
+  const delay = bot.botDifficulty === 'expert' ? 1100 : bot.botDifficulty === 'normal' ? 1500 : 1900;
+  trackBotTimer(duel.id, () => {
+    if (duel.status !== 'playing' || duel.turnPlayerId !== botId) return;
+    const oppId = duel.participantIds.find((id) => id !== botId);
+    const oppSecret = oppId ? duel.countrySecrets?.[oppId] : null;
+    const myCState = duel.countryState?.[botId];
+    if (!oppSecret || !myCState) return;
+
+    const letter = pickBotCountryLetter(bot.botDifficulty, oppSecret, myCState);
+    if (!letter) return;
+
+    myCState.guessed.push(letter);
+    const hit = oppSecret.norm.includes(letter);
+    if (!hit) myCState.errors += 1;
+
+    const allFound = oppSecret.norm.split('').every((ch) => myCState.guessed.includes(ch));
+    if (allFound) {
+      duel.status = 'review';
+      duel.countryWinnerId = botId;
+      duel.countryEndReason = 'solved';
+      clearDuelTimer(duel.id);
+      addActivity(room, 'win', `${bot.name} remporte le Duel Pays #${duel.number} (${oppSecret.display})`);
+      saveStore();
+      broadcast(room.code, { type: 'DUEL_REVIEW', duelId: duel.id, participantIds: duel.participantIds });
+    } else if (myCState.errors >= (duel.maxErrors || 7)) {
+      duel.status = 'review';
+      duel.countryWinnerId = oppId;
+      duel.countryEndReason = 'max_errors';
+      clearDuelTimer(duel.id);
+      addActivity(room, 'win', `${room.players[oppId]?.name || 'Joueur'} remporte le Duel Pays #${duel.number} (7 erreurs)`);
+      saveStore();
+      broadcast(room.code, { type: 'DUEL_REVIEW', duelId: duel.id, participantIds: duel.participantIds });
+    } else {
+      duel.turnPlayerId = oppId;
+      saveStore();
+      broadcast(room.code, {
+        type: 'COUNTRY_TURN',
+        duelId: duel.id,
+        nextPlayerId: oppId,
+        fromName: bot.name,
+        letter,
+        hit
+      });
+      if (room.players[oppId]?.isBot) {
+        scheduleBotCountryGuess(room, duel, oppId);
+      }
+    }
+  }, delay);
+}
+
+function scheduleBotCountryPick(room, duel, botId) {
+  const bot = room.players[botId];
+  if (!bot || !bot.isBot) return;
+  trackBotTimer(duel.id, () => {
+    if (duel.status !== 'picking') return;
+    if (!duel.countrySecrets) duel.countrySecrets = {};
+    if (duel.countrySecrets[botId]) return;
+    const chosen = COUNTRIES[Math.floor(Math.random() * COUNTRIES.length)];
+    duel.countrySecrets[botId] = { display: chosen, norm: normalizeCountry(chosen) };
+
+    const bothPicked = duel.participantIds.every((pid) => Boolean(duel.countrySecrets[pid]));
+    if (bothPicked) {
+      duel.status = 'playing';
+      duel.turnPlayerId = duel.challengerId;
+      duel.countryState = {};
+      for (const pid of duel.participantIds) duel.countryState[pid] = { guessed: [], errors: 0 };
+      saveStore();
+      broadcast(room.code, { type: 'STATE' });
+      if (room.players[duel.turnPlayerId]?.isBot) {
+        scheduleBotCountryGuess(room, duel, duel.turnPlayerId);
+      }
+    } else {
+      saveStore();
+      broadcast(room.code, { type: 'STATE' });
+    }
+  }, 1100);
+}
+
+function scheduleBotBacPlay(room, duel, botId) {
+  const bot = room.players[botId];
+  if (!bot || !bot.isBot) return;
+  const diff = bot.botDifficulty || 'normal';
+  const dict = BOT_WORDS[duel.letter] || {};
+  const availableCats = duel.categories.filter((cid) => Boolean(dict[cid]));
+
+  const fillRatio = diff === 'expert' ? 0.96 : diff === 'normal' ? 0.8 : 0.62;
+  const minMs = diff === 'expert' ? 1800 : diff === 'normal' ? 3000 : 4800;
+  const maxMs = diff === 'expert' ? 3100 : diff === 'normal' ? 5000 : 7500;
+  const targetCount = Math.max(1, Math.min(availableCats.length, Math.round(availableCats.length * fillRatio)));
+
+  // Shuffle categories to fill progressively
+  const shuffled = [...availableCats].sort(() => Math.random() - 0.5).slice(0, targetCount);
+  if (!duel.answers[botId]) duel.answers[botId] = {};
+
+  let elapsed = 0;
+  shuffled.forEach((cid, idx) => {
+    elapsed += minMs + Math.floor(Math.random() * (maxMs - minMs));
+    trackBotTimer(duel.id, () => {
+      if (duel.status !== 'playing') return;
+      if (!duel.answers[botId]) duel.answers[botId] = {};
+      duel.answers[botId][cid] = dict[cid];
+      broadcast(room.code, { type: 'PROGRESS', duelId: duel.id });
+
+      // If bot filled ALL categories in the duel (normal/expert), trigger STOP after a short pause
+      if (idx === shuffled.length - 1 && shuffled.length === duel.categories.length && diff !== 'facile') {
+        const stopDelay = diff === 'expert' ? 2200 : 4500;
+        trackBotTimer(duel.id, () => {
+          if (duel.status !== 'playing') return;
+          clearDuelTimer(duel.id);
+          duel.submitted[botId] = true;
+          for (const pid of duel.participantIds) {
+            if (room.players[pid]?.isBot) duel.submitted[pid] = true;
+          }
+          duel.status = 'stopping';
+          duel.stoppedById = botId;
+          duel.stoppedReason = 'player';
+          saveStore();
+          broadcast(room.code, {
+            type: 'DUEL_STOP',
+            duelId: duel.id,
+            stoppedById: botId,
+            stoppedByName: bot.name,
+            participantIds: duel.participantIds
+          });
+          setTimeout(() => {
+            if (duel.status === 'stopping') finalizeDuelToReview(room, duel);
+          }, 1500);
+        }, stopDelay);
+      }
+    }, elapsed);
+  });
 }
 
 // --- Duel State Transitions ---
@@ -610,11 +844,14 @@ function startDuelNow(room, duel) {
       number: duel.number,
       participantIds: duel.participantIds
     });
-    sendPushToPlayers(duel.participantIds, {
+    sendPushToPlayers(duel.participantIds.filter((pid) => !room.players[pid]?.isBot), {
       title: `Duel Pays #${duel.number}`,
       body: 'Choisis ton pays secret pour commencer la partie !',
       url: `/?room=${encodeURIComponent(room.code)}`
     });
+    for (const pid of duel.participantIds) {
+      if (room.players[pid]?.isBot) scheduleBotCountryPick(room, duel, pid);
+    }
     return;
   }
 
@@ -647,11 +884,14 @@ function startDuelNow(room, duel) {
     number: duel.number,
     participantIds: duel.participantIds
   });
-  sendPushToPlayers(duel.participantIds, {
+  sendPushToPlayers(duel.participantIds.filter((pid) => !room.players[pid]?.isBot), {
     title: `Duel #${duel.number} — Lettre ${duel.letter}`,
     body: `C'est parti ! Remplis ta liste avec la lettre ${duel.letter}.`,
     url: `/?room=${encodeURIComponent(room.code)}`
   });
+  for (const pid of duel.participantIds) {
+    if (room.players[pid]?.isBot) scheduleBotBacPlay(room, duel, pid);
+  }
 }
 
 async function finalizeDuelToReview(room, duel) {
@@ -851,6 +1091,7 @@ function buildRoomState(room, playerId) {
     activeDuel,
     liveDuels,
     activity: (room.activity || []).slice(0, 12),
+    chat: (room.chat || []).slice(-100),
     pendingChallenges,
     duelsHistory: completedDuels
   };
@@ -1071,6 +1312,26 @@ async function handleApi(req, res, urlObj) {
     return sendJson(res, 200, { ok: true });
   }
 
+  // Room Chat: Send a message
+  if (pathname === '/api/chat/send') {
+    const text = String(body.text || '').trim().slice(0, 280);
+    if (!text) return sendJson(res, 400, { error: 'Message vide.' });
+    if (!Array.isArray(room.chat)) room.chat = [];
+    const message = {
+      id: 'msg_' + crypto.randomBytes(4).toString('hex'),
+      playerId,
+      playerName: player.name,
+      avatar: player.avatar,
+      text,
+      at: Date.now()
+    };
+    room.chat.push(message);
+    if (room.chat.length > 100) room.chat = room.chat.slice(-100);
+    saveStore();
+    broadcast(room.code, { type: 'CHAT_MESSAGE', message });
+    return sendJson(res, 200, { message, state: buildRoomState(room, playerId) });
+  }
+
   // Buy a power-up with earned credits
   if (pathname === '/api/powerup/buy') {
     const item = POWERUP_CATALOG[body.type];
@@ -1265,11 +1526,30 @@ async function handleApi(req, res, urlObj) {
     addActivity(room, 'challenge', `${player.name} défie ${targetNames} (${mode === 'country' ? 'Duel Pays' : 'Petit Bac'})`);
     saveStore();
     broadcast(room.code, { type: 'CHALLENGE', mode, duelId: duel.id, challengerName: player.name, targetIds: targets });
-    sendPushToPlayers(targets, {
+    sendPushToPlayers(targets.filter((tid) => !room.players[tid]?.isBot), {
       title: mode === 'country' ? 'Nouveau Duel Pays' : 'Nouveau duel Petit Bac',
       body: `${player.name} te défie en ${mode === 'country' ? 'Duel Pays (7 erreurs)' : 'Petit Bac'} dans le salon ${room.code} !`,
       url: `/?room=${encodeURIComponent(room.code)}`
     });
+
+    // AI Bot targets auto-accept quickly like real players
+    const botTargets = targets.filter((tid) => room.players[tid]?.isBot);
+    if (botTargets.length > 0) {
+      trackBotTimer(duel.id, () => {
+        if (duel.status !== 'pending') return;
+        for (const bid of botTargets) {
+          if (!duel.acceptedIds.includes(bid)) duel.acceptedIds.push(bid);
+        }
+        if (duel.acceptedIds.length >= duel.participantIds.length) {
+          const busyMember = duel.participantIds.find((pid) => isPlayerBusy(room, pid));
+          if (!busyMember) startDuelNow(room, duel);
+        } else {
+          saveStore();
+          broadcast(room.code, { type: 'STATE' });
+        }
+      }, 900);
+    }
+
     return sendJson(res, 200, { duelId: duel.id, state: buildRoomState(room, playerId) });
   }
 
@@ -1295,11 +1575,14 @@ async function handleApi(req, res, urlObj) {
       for (const pid of duel.participantIds) duel.countryState[pid] = { guessed: [], errors: 0 };
       saveStore();
       broadcast(room.code, { type: 'STATE' });
-      sendPushToPlayers([duel.turnPlayerId], {
+      sendPushToPlayers([duel.turnPlayerId].filter((pid) => !room.players[pid]?.isBot), {
         title: `Duel Pays #${duel.number} prêt !`,
         body: 'Les deux pays sont choisis — à toi de proposer la première lettre !',
         url: `/?room=${encodeURIComponent(room.code)}`
       });
+      if (room.players[duel.turnPlayerId]?.isBot) {
+        scheduleBotCountryGuess(room, duel, duel.turnPlayerId);
+      }
     } else {
       saveStore();
       broadcast(room.code, { type: 'STATE' });
@@ -1366,6 +1649,9 @@ async function handleApi(req, res, urlObj) {
         letter,
         hit
       });
+      if (room.players[oppId]?.isBot) {
+        scheduleBotCountryGuess(room, duel, oppId);
+      }
     }
     return sendJson(res, 200, { hit, state: buildRoomState(room, playerId) });
   }
@@ -1499,9 +1785,18 @@ async function handleApi(req, res, urlObj) {
     clearDuelTimer(duel.id);
     duel.answers[playerId] = clean;
     duel.submitted[playerId] = true;
+    for (const pid of duel.participantIds) {
+      if (room.players[pid]?.isBot) duel.submitted[pid] = true;
+    }
     duel.status = 'stopping';
     duel.stoppedById = playerId;
     duel.stoppedReason = 'player';
+
+    const allDoneNow = duel.participantIds.every((pid) => duel.submitted[pid]);
+    if (allDoneNow) {
+      await finalizeDuelToReview(room, duel);
+      return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+    }
     saveStore();
 
     broadcast(room.code, {

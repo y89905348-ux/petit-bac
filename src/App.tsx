@@ -14,13 +14,17 @@ import {
   Download,
   LogOut,
   X,
-  StopCircle
+  StopCircle,
+  MessageSquare,
+  HelpCircle
 } from 'lucide-react';
 import { AuthScreen } from './components/AuthScreen';
 import { PlayView } from './components/PlayView';
 import { ShopView } from './components/ShopView';
 import { TrophiesView } from './components/TrophiesView';
 import { RankingView } from './components/RankingView';
+import { ChatDrawer } from './components/ChatDrawer';
+import { OnboardingModal } from './components/OnboardingModal';
 import { Avatar } from './components/Avatar';
 import { apiGetState, apiPost, loadSession, saveSession } from './lib/api';
 import { isSoundEnabled, SFX, toggleSound, vibrate } from './lib/sound';
@@ -48,8 +52,13 @@ export const App: React.FC = () => {
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<InAppNotif[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatUnread, setChatUnread] = useState(0);
+  const [demoOpen, setDemoOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const chatOpenRef = useRef(false);
+  chatOpenRef.current = chatOpen;
 
   const pushInAppNotif = useCallback((title: string, body: string) => {
     const now = new Date();
@@ -108,6 +117,26 @@ export const App: React.FC = () => {
   useEffect(() => {
     refreshState();
   }, [refreshState]);
+
+  // First-connection interactive demo trigger
+  useEffect(() => {
+    const pid = state?.me?.id;
+    if (!pid) return;
+    try {
+      const key = `petitbac_demo_seen_${pid}`;
+      if (!localStorage.getItem(key)) {
+        setDemoOpen(true);
+      }
+    } catch {}
+  }, [state?.me?.id]);
+
+  const handleCloseDemo = () => {
+    setDemoOpen(false);
+    const pid = state?.me?.id;
+    if (pid) {
+      try { localStorage.setItem(`petitbac_demo_seen_${pid}`, '1'); } catch {}
+    }
+  };
 
   const runRoulette = useCallback((finalLetter: string, number: number) => {
     const pool = 'ABCDEFGHIJLMNOPRSTUV';
@@ -211,6 +240,15 @@ export const App: React.FC = () => {
           if (msg.fromId !== myId) SFX.tick();
           toast(`${msg.fromName} : ${msg.label}`);
           pushInAppNotif('Réaction', `${msg.fromName} : ${msg.label}`);
+        } else if (msg.type === 'CHAT_MESSAGE') {
+          if (msg.message?.playerId !== myId && !chatOpenRef.current) {
+            SFX.tick();
+            setChatUnread((c) => c + 1);
+            toast(`${msg.message.playerName} : ${msg.message.text}`, {
+              action: { label: 'Chat', onClick: () => { setChatOpen(true); setChatUnread(0); } }
+            });
+          }
+          await refreshState();
         } else if (msg.type === 'PROGRESS' || msg.type === 'STATE' || msg.type === 'PRESENCE') {
           await refreshState();
         }
@@ -287,6 +325,36 @@ export const App: React.FC = () => {
     setUnreadCount(0);
   };
 
+  const handleOpenChat = () => {
+    setChatOpen(true);
+    setChatUnread(0);
+  };
+
+  const handleSendChat = async (text: string) => {
+    try {
+      const data = await apiPost<{ state: RoomState }>('/api/chat/send', session, { text });
+      setState(data.state);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Impossible d’envoyer le message');
+    }
+  };
+
+  const handleStartBotDemo = async () => {
+    try {
+      const bot = state?.players.find((p) => p.isBot && !p.inDuel);
+      if (!bot) return;
+      setTab('play');
+      const data = await apiPost<{ state: RoomState }>('/api/duel/challenge', session, {
+        mode: 'bac',
+        targetIds: [bot.id]
+      });
+      setState(data.state);
+      toast.success(`Défi lancé contre ${bot.name} (IA)`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Impossible de lancer le duel test');
+    }
+  };
+
   const handleInstall = async () => {
     if (!installPrompt) return;
     await installPrompt.prompt();
@@ -333,6 +401,19 @@ export const App: React.FC = () => {
               <Download className="h-4 w-4" />
             </button>
           )}
+          <button
+            type="button"
+            onClick={handleOpenChat}
+            className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
+            title="Chat du salon"
+          >
+            <MessageSquare className="h-4 w-4" />
+            {chatUnread > 0 && (
+              <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-indigo-500 px-1 text-[10px] font-bold text-white">
+                {chatUnread > 9 ? '9+' : chatUnread}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             onClick={handleOpenNotifs}
@@ -559,6 +640,18 @@ export const App: React.FC = () => {
 
             <button
               type="button"
+              onClick={() => {
+                setSettingsOpen(false);
+                setDemoOpen(true);
+              }}
+              className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-800 bg-surface-950 py-2.5 text-sm font-semibold text-zinc-200 transition hover:bg-zinc-800"
+            >
+              <HelpCircle className="h-4 w-4 text-indigo-400" />
+              Revoir la démo du jeu
+            </button>
+
+            <button
+              type="button"
               onClick={handleLogout}
               className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-zinc-800 bg-surface-950 py-2.5 text-sm font-semibold text-rose-400 transition hover:bg-rose-500/10"
             >
@@ -568,6 +661,24 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Room Chat Drawer */}
+      <ChatDrawer
+        open={chatOpen}
+        roomCode={state.roomCode}
+        myId={state.me.id}
+        messages={state.chat || []}
+        onClose={() => setChatOpen(false)}
+        onSend={handleSendChat}
+      />
+
+      {/* First-Connection Interactive Demo */}
+      <OnboardingModal
+        open={demoOpen}
+        roomCode={state.roomCode}
+        onClose={handleCloseDemo}
+        onStartBotDemo={handleStartBotDemo}
+      />
     </div>
   );
 };

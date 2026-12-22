@@ -824,6 +824,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
                       <div>
                         <div className="flex items-center gap-1.5 text-sm font-semibold text-zinc-100">
                           <span>{p.name}</span>
+                          {p.isBot && (
+                            <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-indigo-300">
+                              IA · {p.botDifficulty || 'Normal'}
+                            </span>
+                          )}
                           {p.inDuel && (
                             <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
                               En duel

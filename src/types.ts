@@ -26,6 +26,8 @@ export interface Player {
   id: string;
   name: string;
   avatar: string;
+  isBot?: boolean;
+  botDifficulty?: 'facile' | 'normal' | 'expert' | null;
   online: boolean;
   inDuel?: boolean;
   totalScore: number;
@@ -119,6 +121,15 @@ export interface ActivityEvent {
   at: number;
 }
 
+export interface ChatMessage {
+  id: string;
+  playerId: string;
+  playerName: string;
+  avatar: string;
+  text: string;
+  at: number;
+}
+
 export interface RoomState {
   roomCode: string;
   aiEnabled: boolean;
@@ -135,6 +146,7 @@ export interface RoomState {
   activeDuel: DuelSummary | null;
   liveDuels?: DuelSummary[];
   activity?: ActivityEvent[];
+  chat?: ChatMessage[];
   pendingChallenges: DuelSummary[];
   duelsHistory: DuelSummary[];
 }
