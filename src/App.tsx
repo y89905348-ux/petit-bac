@@ -177,6 +177,103 @@ export const App: React.FC = () => {
     } catch {}
   }, []);
 
+  // Mobile Back Button / Gesture Handler (navigates in-app instead of exiting PWA)
+  const navStateRef = useRef({
+    chatOpen: false,
+    notifOpen: false,
+    settingsOpen: false,
+    inviteOpen: false,
+    demoOpen: false,
+    reviewDuelId: null as string | null,
+    tab: 'play' as 'play' | 'shop' | 'trophies' | 'ranking',
+    inActiveDuel: false
+  });
+  navStateRef.current = {
+    chatOpen,
+    notifOpen,
+    settingsOpen,
+    inviteOpen,
+    demoOpen,
+    reviewDuelId,
+    tab,
+    inActiveDuel: Boolean(
+      state?.activeDuel && (state.activeDuel.status === 'playing' || state.activeDuel.status === 'picking')
+    )
+  };
+  const lastBackPressRef = useRef(0);
+
+  useEffect(() => {
+    if (!session.token) return;
+    // Push one history guard state so hardware/gesture Back fires popstate inside the app
+    if (!window.history.state?.appGuard) {
+      window.history.pushState({ appGuard: true }, '', window.location.href);
+    }
+
+    const onPopState = () => {
+      const nav = navStateRef.current;
+
+      // 1. Close any open modal/drawer first
+      if (nav.chatOpen) {
+        setChatOpen(false);
+        window.history.pushState({ appGuard: true }, '', window.location.href);
+        return;
+      }
+      if (nav.notifOpen) {
+        setNotifOpen(false);
+        window.history.pushState({ appGuard: true }, '', window.location.href);
+        return;
+      }
+      if (nav.settingsOpen) {
+        setSettingsOpen(false);
+        window.history.pushState({ appGuard: true }, '', window.location.href);
+        return;
+      }
+      if (nav.inviteOpen) {
+        setInviteOpen(false);
+        window.history.pushState({ appGuard: true }, '', window.location.href);
+        return;
+      }
+      if (nav.demoOpen) {
+        handleCloseDemo();
+        window.history.pushState({ appGuard: true }, '', window.location.href);
+        return;
+      }
+
+      // 2. Exit finished duel review back to home
+      if (nav.reviewDuelId) {
+        setReviewDuelId(null);
+        window.history.pushState({ appGuard: true }, '', window.location.href);
+        return;
+      }
+
+      // 3. Return from secondary tab to Play tab
+      if (nav.tab !== 'play') {
+        setTab('play');
+        window.history.pushState({ appGuard: true }, '', window.location.href);
+        return;
+      }
+
+      // 4. Protect active duel from accidental exit
+      if (nav.inActiveDuel) {
+        toast('Utilise « Abandonner » si tu veux quitter le duel');
+        window.history.pushState({ appGuard: true }, '', window.location.href);
+        return;
+      }
+
+      // 5. On home screen: require double-back within 2s to exit app
+      const now = Date.now();
+      if (now - lastBackPressRef.current < 2000) {
+        return; // Allow browser/PWA to go back/exit on second press
+      }
+      lastBackPressRef.current = now;
+      toast('Appuie encore une fois sur Retour pour quitter');
+      window.history.pushState({ appGuard: true }, '', window.location.href);
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [session.token]);
+
   // Real-Time SSE Connection + Visibility/Online Auto-Resync
   useEffect(() => {
     if (!session.token || !session.room) return;
