@@ -138,7 +138,7 @@ export interface DuelSummary {
   endsAt: number | null;
   stoppedById: string | null;
   stoppedByName: string | null;
-  stoppedReason: 'player' | 'timeout' | null;
+  stoppedReason: 'player' | 'timeout' | 'forfeit' | null;
   countryEndReason?: 'solved' | 'direct_guess' | 'max_errors' | 'forfeit' | null;
   checkersEndReason?: 'captured_all' | 'no_moves' | 'forfeit' | null;
   revealedCountries?: Record<string, string> | null;

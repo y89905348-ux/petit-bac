@@ -442,15 +442,15 @@ export const PlayView: React.FC<PlayViewProps> = ({
         <ConfirmModal
           open={confirmAbandonOpen}
           title="Abandonner ce duel ?"
-          description="La partie en cours sera annulée proprement et les deux joueurs retourneront à l'accueil."
-          confirmLabel="Abandonner"
+          description="Attention : tu perdras 30 points (-30 pts) et ton adversaire remportera la partie par forfait."
+          confirmLabel="Abandonner (-30 pts)"
           onCancel={() => setConfirmAbandonOpen(false)}
           onConfirm={async () => {
             setConfirmAbandonOpen(false);
             try {
               const data = await apiPost('/api/duel/forfeit', session, { duelId: activeDuel.id });
               onStateChange(data.state);
-              toast('Duel abandonné');
+              toast('Duel abandonné (-30 pts)');
             } catch (err) {
               toast.error(err instanceof Error ? err.message : 'Erreur');
             }
@@ -514,9 +514,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
               </div>
               <h2 className="mt-3 text-xl font-bold text-white">{winner.name} remporte le duel</h2>
               <p className="mt-1 text-xs text-zinc-400">
-                {reviewDuel.stoppedReason === 'timeout'
-                  ? 'Fin au chronomètre'
-                  : `STOP déclenché par ${reviewDuel.stoppedByName}`}{' '}
+                {reviewDuel.stoppedReason === 'forfeit'
+                  ? `Victoire par abandon (${reviewDuel.stoppedByName} : -30 pts)`
+                  : reviewDuel.stoppedReason === 'timeout'
+                    ? 'Fin au chronomètre'
+                    : `STOP déclenché par ${reviewDuel.stoppedByName}`}{' '}
                 · <strong className="font-mono text-indigo-300">{animatedScore} pts</strong>
               </p>
             </motion.div>
@@ -1346,13 +1348,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
                           {spec.spectatorCheckers.p2Name} ({spec.spectatorCheckers.p2Pieces})
                         </span>
                       </div>
-                      <div className="grid aspect-square w-full max-w-[260px] mx-auto grid-cols-8 overflow-hidden rounded-lg border border-zinc-800">
+                      <div className="grid aspect-square w-full max-w-[260px] mx-auto grid-cols-8 overflow-hidden rounded-lg border-2 border-slate-600/80">
                         {spec.spectatorCheckers.board.map((row, r) =>
                           row.map((cell, c) => (
                             <div
                               key={`${r}-${c}`}
                               className={`flex aspect-square items-center justify-center ${
-                                (r + c) % 2 === 1 ? 'bg-zinc-900' : 'bg-zinc-800/40'
+                                (r + c) % 2 === 1 ? 'bg-slate-800' : 'bg-slate-200'
                               }`}
                             >
                               {cell && (

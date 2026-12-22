@@ -368,7 +368,8 @@ function evaluateDuel(room, duel) {
     const perPlayer = {};
     for (const pid of duel.participantIds) {
       const isWinner = duel.checkersWinnerId === pid;
-      const pts = isWinner ? 120 : duel.checkersEndReason === 'forfeit' ? 15 : 25;
+      const isForfeiter = duel.checkersEndReason === 'forfeit' && duel.forfeitedById === pid;
+      const pts = isWinner ? 120 : isForfeiter ? -30 : 25;
       perPlayer[pid] = { total: pts, bonusPoints: 0, uniqueCount: 0, details: {} };
     }
     return perPlayer;
@@ -377,10 +378,25 @@ function evaluateDuel(room, duel) {
     const perPlayer = {};
     for (const pid of duel.participantIds) {
       const isWinner = duel.countryWinnerId === pid;
+      const isForfeiter = duel.countryEndReason === 'forfeit' && duel.forfeitedById === pid;
       const isDirectBonus = isWinner && duel.countryEndReason === 'direct_guess';
       const bonusPoints = isDirectBonus ? (duel.countryBonusPts || 40) : 0;
-      const basePts = isWinner ? 100 : duel.countryEndReason === 'solved' || duel.countryEndReason === 'direct_guess' ? 25 : 15;
+      const basePts = isWinner
+        ? 100
+        : isForfeiter
+          ? -30
+          : duel.countryEndReason === 'solved' || duel.countryEndReason === 'direct_guess'
+            ? 25
+            : 15;
       perPlayer[pid] = { total: basePts + bonusPoints, bonusPoints, uniqueCount: 0, details: {} };
+    }
+    return perPlayer;
+  }
+  if (duel.stoppedReason === 'forfeit') {
+    const perPlayer = {};
+    for (const pid of duel.participantIds) {
+      const isForfeiter = duel.forfeitedById === pid;
+      perPlayer[pid] = { total: isForfeiter ? -30 : 60, bonusPoints: 0, uniqueCount: 0, details: {} };
     }
     return perPlayer;
   }
@@ -582,7 +598,7 @@ function computeLeaderboard(room) {
     for (const pid of duel.participantIds) {
       if (!stats[pid]) continue;
       const pts = evalRes[pid]?.total || 0;
-      stats[pid].totalScore += pts;
+      stats[pid].totalScore = Math.max(0, stats[pid].totalScore + pts);
       stats[pid].duelsPlayed += 1;
       stats[pid].uniques += evalRes[pid]?.uniqueCount || 0;
       if (pts > best) { best = pts; bestPid = pid; }
@@ -2165,13 +2181,14 @@ async function handleApi(req, res, urlObj) {
       return sendJson(res, 400, { error: 'Aucun duel actif à abandonner.' });
     }
     clearDuelTimer(duel.id);
+    duel.forfeitedById = playerId;
 
     if (duel.mode === 'checkers') {
       const oppId = duel.participantIds.find((id) => id !== playerId);
       duel.status = 'review';
       duel.checkersWinnerId = oppId || null;
       duel.checkersEndReason = 'forfeit';
-      addActivity(room, 'win', `${room.players[oppId]?.name || 'Adversaire'} gagne le Duel Dames #${duel.number} (abandon de ${player.name})`);
+      addActivity(room, 'win', `${room.players[oppId]?.name || 'Adversaire'} gagne le Duel Dames #${duel.number} (abandon de ${player.name}, -30 pts)`);
       saveStore();
       broadcast(room.code, { type: 'DUEL_REVIEW', duelId: duel.id, participantIds: duel.participantIds });
       return sendJson(res, 200, { state: buildRoomState(room, playerId) });
@@ -2182,24 +2199,20 @@ async function handleApi(req, res, urlObj) {
       duel.status = 'review';
       duel.countryWinnerId = oppId || null;
       duel.countryEndReason = 'forfeit';
-      addActivity(room, 'win', `${room.players[oppId]?.name || 'Adversaire'} gagne le Duel Pays #${duel.number} (abandon de ${player.name})`);
+      addActivity(room, 'win', `${room.players[oppId]?.name || 'Adversaire'} gagne le Duel Pays #${duel.number} (abandon de ${player.name}, -30 pts)`);
       saveStore();
       broadcast(room.code, { type: 'DUEL_REVIEW', duelId: duel.id, participantIds: duel.participantIds });
       return sendJson(res, 200, { state: buildRoomState(room, playerId) });
     }
 
-    // Petit Bac forfeit: cancel duel cleanly so nobody stays stuck
-    const affected = [...duel.participantIds];
-    duel.status = 'declined';
-    addActivity(room, 'stop', `${player.name} a abandonné le Petit Bac #${duel.number}`);
+    // Petit Bac forfeit: opponent(s) win +60 pts, forfeiter loses -30 pts
+    const oppId = duel.participantIds.find((id) => id !== playerId);
+    duel.status = 'review';
+    duel.stoppedById = playerId;
+    duel.stoppedReason = 'forfeit';
+    addActivity(room, 'win', `${room.players[oppId]?.name || 'Adversaire'} gagne le Petit Bac #${duel.number} (abandon de ${player.name}, -30 pts)`);
     saveStore();
-    broadcast(room.code, {
-      type: 'DUEL_CANCELLED',
-      duelId: duel.id,
-      byId: playerId,
-      byName: player.name,
-      participantIds: affected
-    });
+    broadcast(room.code, { type: 'DUEL_REVIEW', duelId: duel.id, participantIds: duel.participantIds });
     return sendJson(res, 200, { state: buildRoomState(room, playerId) });
   }
 

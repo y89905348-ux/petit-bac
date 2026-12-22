@@ -514,8 +514,8 @@ export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
         <ConfirmModal
           open={confirmAbandonOpen}
           title="Abandonner ce Duel Pays ?"
-          description="La victoire sera immédiatement attribuée à ton adversaire."
-          confirmLabel="Abandonner"
+          description="Attention : tu perdras 30 points (-30 pts) et la victoire sera attribuée à ton adversaire."
+          confirmLabel="Abandonner (-30 pts)"
           onCancel={() => setConfirmAbandonOpen(false)}
           onConfirm={async () => {
             setConfirmAbandonOpen(false);

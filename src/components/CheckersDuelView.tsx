@@ -201,9 +201,9 @@ export const CheckersDuelView: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* 8x8 Dark Arena Checkers Board */}
-        <div className="rounded-2xl border border-zinc-800 bg-zinc-950 p-2 shadow-2xl">
-          <div className="grid aspect-square w-full grid-cols-8 overflow-hidden rounded-xl border border-zinc-800">
+        {/* 8x8 High-Contrast Arena Checkers Board */}
+        <div className="rounded-2xl border-2 border-slate-700/90 bg-slate-950 p-2 shadow-2xl">
+          <div className="grid aspect-square w-full grid-cols-8 overflow-hidden rounded-xl border-2 border-slate-600/80">
             {rows.map((r) =>
               cols.map((c) => {
                 const isDark = (r + c) % 2 === 1;
@@ -223,11 +223,11 @@ export const CheckersDuelView: React.FC<Props> = ({
                     type="button"
                     disabled={!isDark || busy}
                     onClick={() => handleCellClick(r, c)}
-                    className={`relative flex aspect-square items-center justify-center transition-colors ${
-                      isDark ? 'bg-zinc-900' : 'bg-zinc-800/45'
-                    } ${isLastFrom || isLastTo ? 'bg-indigo-500/15' : ''} ${
-                      isSelected ? 'ring-2 ring-inset ring-indigo-400 bg-indigo-500/25' : ''
-                    } ${isDest ? 'cursor-pointer hover:bg-emerald-500/20' : ''}`}
+                    className={`relative flex aspect-square items-center justify-center border-[0.5px] border-slate-900/25 transition-colors ${
+                      isDark ? 'bg-slate-800' : 'bg-slate-200'
+                    } ${isDark && (isLastFrom || isLastTo) ? '!bg-indigo-900/90' : ''} ${
+                      isSelected ? 'ring-2 ring-inset ring-cyan-400 !bg-indigo-800' : ''
+                    } ${isDest ? 'cursor-pointer hover:!bg-emerald-800/80' : ''}`}
                   >
                     {/* Valid destination indicator */}
                     {isDest && (
@@ -290,8 +290,8 @@ export const CheckersDuelView: React.FC<Props> = ({
         <ConfirmModal
           open={confirmAbandonOpen}
           title="Abandonner ce Duel Dames ?"
-          description="La victoire sera immédiatement attribuée à ton adversaire."
-          confirmLabel="Abandonner"
+          description="Attention : tu perdras 30 points (-30 pts) et la victoire sera attribuée à ton adversaire."
+          confirmLabel="Abandonner (-30 pts)"
           onCancel={() => setConfirmAbandonOpen(false)}
           onConfirm={async () => {
             setConfirmAbandonOpen(false);
