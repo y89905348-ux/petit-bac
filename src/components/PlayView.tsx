@@ -324,13 +324,29 @@ export const PlayView: React.FC<PlayViewProps> = ({
               ? "STOP — J'ai terminé"
               : `STOP (${validCount}/${activeDuel.categories.length} valides)`}
           </button>
-          <button
-            type="button"
-            onClick={() => onStopTriggered(activeDuel.id, localAnswers, true)}
-            className="mt-1.5 w-full text-center text-xs text-zinc-500 underline-offset-2 hover:text-zinc-300 hover:underline"
-          >
-            Arrêter même si la liste est incomplète
-          </button>
+          <div className="mt-1.5 flex items-center justify-between px-1">
+            <button
+              type="button"
+              onClick={() => onStopTriggered(activeDuel.id, localAnswers, true)}
+              className="text-xs text-zinc-500 underline-offset-2 hover:text-zinc-300 hover:underline"
+            >
+              Arrêter même si incomplet
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                if (!window.confirm('Abandonner ce duel en cours ?')) return;
+                try {
+                  const data = await apiPost('/api/duel/forfeit', session, { duelId: activeDuel.id });
+                  onStateChange(data.state);
+                  toast('Duel abandonné');
+                } catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
+              }}
+              className="text-xs font-medium text-rose-400/80 hover:text-rose-300"
+            >
+              Abandonner
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -507,11 +523,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     ? 'Unique +20'
                     : cell?.status === 'duplicate'
                       ? 'Doublon +10'
-                      : cell?.status === 'empty'
-                        ? 'Vide · 0'
-                        : cell?.status === 'ai_rejected'
-                          ? 'Hors sujet · 0'
-                          : 'Non valide · 0';
+                      : cell?.status === 'self_duplicate'
+                        ? 'Déjà utilisé · 0'
+                        : cell?.status === 'empty'
+                          ? 'Vide · 0'
+                          : cell?.status === 'ai_rejected'
+                            ? 'Hors sujet · 0'
+                            : 'Non valide · 0';
                 return (
                   <div
                     key={p.id}
@@ -566,6 +584,22 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const startNowDuel = async (duelId: string) => {
     try { onStateChange((await apiPost('/api/duel/start-now', session, { duelId })).state); }
     catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
+  };
+
+  const cancelDuel = async (duelId: string) => {
+    try {
+      const data = await apiPost('/api/duel/cancel', session, { duelId });
+      onStateChange(data.state);
+      toast('Défi annulé');
+    } catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
+  };
+
+  const deleteCustomCategory = async (deleteId: string) => {
+    try {
+      const data = await apiPost('/api/categories/custom', session, { deleteId });
+      onStateChange(data.state);
+      toast('Catégorie supprimée');
+    } catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
   };
 
   const updateSettings = async (payload: Record<string, unknown>) => {
@@ -686,15 +720,35 @@ export const PlayView: React.FC<PlayViewProps> = ({
                 </button>
               </div>
             ) : isChallenger && ch.acceptedIds.length >= 2 ? (
-              <button
-                type="button"
-                onClick={() => startNowDuel(ch.id)}
-                className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-500 py-2.5 text-xs font-semibold text-white hover:bg-indigo-400"
-              >
-                <Sparkles className="h-3.5 w-3.5" /> Démarrer maintenant
-              </button>
+              <div className="mt-3 flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => startNowDuel(ch.id)}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-500 py-2.5 text-xs font-semibold text-white hover:bg-indigo-400"
+                >
+                  <Sparkles className="h-3.5 w-3.5" /> Démarrer maintenant
+                </button>
+                <button
+                  type="button"
+                  onClick={() => cancelDuel(ch.id)}
+                  className="rounded-xl border border-zinc-700 px-3 py-2.5 text-xs font-semibold text-zinc-300 hover:bg-zinc-800"
+                >
+                  Annuler
+                </button>
+              </div>
             ) : (
-              <p className="mt-2 text-xs text-zinc-400">En attente de confirmation...</p>
+              <div className="mt-3 flex items-center justify-between gap-2">
+                <p className="text-xs text-zinc-400">En attente de confirmation...</p>
+                {isChallenger && (
+                  <button
+                    type="button"
+                    onClick={() => cancelDuel(ch.id)}
+                    className="rounded-lg border border-zinc-700 bg-surface-950 px-3 py-1.5 text-xs font-semibold text-rose-300 transition hover:border-rose-500/50 hover:bg-rose-500/10"
+                  >
+                    Annuler le défi
+                  </button>
+                )}
+              </div>
             )}
           </div>
         );
@@ -752,12 +806,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
             <div className="space-y-2">
               {others.map((p) => {
                 const sel = selectedTargets.includes(p.id);
+                const busy = Boolean(p.inDuel);
                 return (
                   <button
                     key={p.id}
                     type="button"
+                    disabled={busy}
                     onClick={() => toggleTarget(p.id)}
-                    className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-left transition ${
+                    className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
                       sel
                         ? 'border-indigo-500 bg-indigo-500/10'
                         : 'border-zinc-800/80 bg-surface-950 hover:border-zinc-700'
@@ -937,24 +993,38 @@ export const PlayView: React.FC<PlayViewProps> = ({
             <div className="flex flex-wrap gap-1.5">
               {state.allCategories.map((c) => {
                 const active = state.selectedCategories.includes(c.id);
+                const isCustom = (state.customCategoryIds || []).includes(c.id);
                 return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    onClick={() => {
-                      const next = active
-                        ? state.selectedCategories.filter((id) => id !== c.id)
-                        : [...state.selectedCategories, c.id];
-                      updateSettings({ categories: next });
-                    }}
-                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-                      active
-                        ? 'border-indigo-500/60 bg-indigo-500/15 text-indigo-200'
-                        : 'border-zinc-800 bg-surface-950 text-zinc-500 hover:text-zinc-300'
-                    }`}
-                  >
-                    {c.label}
-                  </button>
+                  <div key={c.id} className="inline-flex items-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = active
+                          ? state.selectedCategories.filter((id) => id !== c.id)
+                          : [...state.selectedCategories, c.id];
+                        updateSettings({ categories: next });
+                      }}
+                      className={`border px-2.5 py-1.5 text-xs font-medium transition ${
+                        isCustom ? 'rounded-l-lg border-r-0' : 'rounded-lg'
+                      } ${
+                        active
+                          ? 'border-indigo-500/60 bg-indigo-500/15 text-indigo-200'
+                          : 'border-zinc-800 bg-surface-950 text-zinc-500 hover:text-zinc-300'
+                      }`}
+                    >
+                      {c.label}
+                    </button>
+                    {isCustom && (
+                      <button
+                        type="button"
+                        onClick={() => deleteCustomCategory(c.id)}
+                        className="rounded-r-lg border border-zinc-800 bg-surface-950 px-1.5 py-1.5 text-zinc-500 hover:bg-rose-500/15 hover:text-rose-300"
+                        title="Supprimer cette catégorie"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>

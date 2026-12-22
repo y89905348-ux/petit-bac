@@ -44,6 +44,7 @@ export const App: React.FC = () => {
   const [tab, setTab] = useState<'play' | 'shop' | 'trophies' | 'ranking'>('play');
   const [reviewDuelId, setReviewDuelId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [roomDraft, setRoomDraft] = useState('');
   const [notifOpen, setNotifOpen] = useState(false);
   const [notifications, setNotifications] = useState<InAppNotif[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -198,6 +199,14 @@ export const App: React.FC = () => {
           SFX.win();
           pushInAppNotif('Duel terminé', 'Les résultats et points sont disponibles');
           await refreshState();
+        } else if (msg.type === 'DUEL_CANCELLED' && msg.participantIds?.includes(myId)) {
+          setStopOverlay(null);
+          setRoulette(null);
+          if (msg.byId !== myId) {
+            toast(`${msg.byName} a annulé le duel`);
+            pushInAppNotif('Duel annulé', `${msg.byName} a annulé ou quitté le duel`);
+          }
+          await refreshState();
         } else if (msg.type === 'REACTION') {
           if (msg.fromId !== myId) SFX.tick();
           toast(`${msg.fromName} : ${msg.label}`);
@@ -256,6 +265,21 @@ export const App: React.FC = () => {
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Erreur');
     }
+  };
+
+  const handleSwitchRoom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const nextRoom = roomDraft.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 16);
+    if (!nextRoom || nextRoom === session.room) { setSettingsOpen(false); return; }
+    const nextSess = { ...session, room: nextRoom };
+    saveSession(nextSess);
+    setSession(nextSess);
+    sessionRef.current = nextSess;
+    setReviewDuelId(null);
+    setSettingsOpen(false);
+    window.history.replaceState({}, '', `/?room=${encodeURIComponent(nextRoom)}`);
+    await refreshState();
+    toast.success(`Salon changé : ${nextRoom}`);
   };
 
   const handleOpenNotifs = () => {
@@ -504,6 +528,23 @@ export const App: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            <form onSubmit={handleSwitchRoom} className="mt-3 flex gap-2">
+              <input
+                type="text"
+                maxLength={16}
+                value={roomDraft}
+                onChange={(e) => setRoomDraft(e.target.value.toUpperCase())}
+                placeholder={`Changer de salon (actuel: ${state.roomCode})`}
+                className="flex-1 rounded-xl border border-zinc-800 bg-surface-950 px-3 py-2 text-xs font-medium uppercase tracking-wider text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
+              />
+              <button
+                type="submit"
+                className="rounded-xl bg-indigo-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-400"
+              >
+                Rejoindre
+              </button>
+            </form>
 
             {installPrompt && (
               <button

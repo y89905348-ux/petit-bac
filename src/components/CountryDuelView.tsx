@@ -91,6 +91,20 @@ export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
             <p className="mt-3 text-xs text-zinc-400">
               En attente que <strong className="text-zinc-200">{info.opponentName}</strong> choisisse son pays...
             </p>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                try {
+                  const data = await apiPost('/api/duel/cancel', session, { duelId: duel.id });
+                  onStateChange(data.state);
+                  toast('Duel annulé');
+                } catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
+              }}
+              className="mt-4 rounded-xl border border-zinc-700 bg-surface-950 px-4 py-2 text-xs font-semibold text-rose-300 hover:border-rose-500/50 hover:bg-rose-500/10"
+            >
+              Annuler le duel
+            </button>
           </div>
         ) : (
           <div className="rounded-2xl border border-zinc-800 bg-surface-900 p-4">
@@ -129,6 +143,20 @@ export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                try {
+                  const data = await apiPost('/api/duel/cancel', session, { duelId: duel.id });
+                  onStateChange(data.state);
+                  toast('Duel annulé');
+                } catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
+              }}
+              className="mt-3 w-full rounded-xl border border-zinc-800 py-2 text-xs font-medium text-zinc-400 hover:border-rose-500/40 hover:text-rose-300"
+            >
+              Annuler et revenir à l'accueil
+            </button>
           </div>
         )}
       </motion.div>
@@ -301,6 +329,21 @@ export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
             ))}
           </div>
         </div>
+
+        <button
+          type="button"
+          disabled={busy}
+          onClick={async () => {
+            if (!window.confirm('Abandonner ce Duel Pays ? La victoire ira à ton adversaire.')) return;
+            try {
+              const data = await apiPost('/api/duel/forfeit', session, { duelId: duel.id });
+              onStateChange(data.state);
+            } catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
+          }}
+          className="w-full py-2 text-center text-xs font-medium text-zinc-500 hover:text-rose-400"
+        >
+          Abandonner le duel
+        </button>
       </motion.div>
     );
   }
@@ -334,7 +377,9 @@ export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
             <p className="mt-1 text-xs text-zinc-400">
               {duel.countryEndReason === 'max_errors'
                 ? 'Adversaire éliminé (7 erreurs atteintes)'
-                : 'Pays adverse reconstruit en premier'}
+                : duel.countryEndReason === 'forfeit'
+                  ? 'Victoire par abandon'
+                  : 'Pays adverse reconstruit en premier'}
             </p>
           </div>
         )}

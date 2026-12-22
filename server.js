@@ -328,6 +328,13 @@ function evaluateDuel(room, duel) {
 
   for (const cid of catIds) {
     wordCounts[cid] = {};
+  }
+
+  // Track self-duplicates per player across categories in the same duel (anti-cheat)
+  const seenByPlayer = {};
+  for (const pid of pIds) seenByPlayer[pid] = new Set();
+
+  for (const cid of catIds) {
     for (const pid of pIds) {
       const raw = String(duel.answers[pid]?.[cid] || '').trim();
       const norm = normalizeWord(raw);
@@ -349,6 +356,8 @@ function evaluateDuel(room, duel) {
         valid = true;
       } else if (!isPlausibleWord(norm)) {
         autoReason = 'auto_rejected';
+      } else if (seenByPlayer[pid].has(norm)) {
+        autoReason = 'self_duplicate';
       } else if (ai && ai.ok === false) {
         autoReason = 'ai_rejected';
         aiNote = String(ai.reason || 'Hors catégorie').slice(0, 60);
@@ -356,8 +365,11 @@ function evaluateDuel(room, duel) {
         valid = true;
       }
 
+      if (valid) {
+        seenByPlayer[pid].add(norm);
+        wordCounts[cid][norm] = (wordCounts[cid][norm] || 0) + 1;
+      }
       autoFlags[key] = { raw, norm, valid, autoReason, aiNote };
-      if (valid) wordCounts[cid][norm] = (wordCounts[cid][norm] || 0) + 1;
     }
   }
 
@@ -694,9 +706,27 @@ function triggerDuelTimeout(room, duelId) {
   }, 1500);
 }
 
+function isPlayerBusy(room, pid) {
+  return room.duels.some((d) => ['picking', 'playing', 'stopping'].includes(d.status) && d.participantIds.includes(pid));
+}
+
+function cleanupExpiredChallenges(room) {
+  const now = Date.now();
+  const EXPIRY_MS = 10 * 60 * 1000; // 10 minutes
+  let changed = false;
+  for (const d of room.duels) {
+    if (d.status === 'pending' && d.createdAt && now - d.createdAt > EXPIRY_MS) {
+      d.status = 'declined';
+      changed = true;
+    }
+  }
+  if (changed) saveStore();
+}
+
 // --- Build Client State ---
 
 function buildRoomState(room, playerId) {
+  cleanupExpiredChallenges(room);
   for (const d of room.duels) {
     if (d.status === 'playing' && d.endsAt && Date.now() >= d.endsAt) {
       triggerDuelTimeout(room, d.id);
@@ -1189,14 +1219,30 @@ async function handleApi(req, res, urlObj) {
       return sendJson(res, 400, { error: 'Le Duel Pays se joue en 1 contre 1 (sélectionne 1 seul adversaire).' });
     }
 
-    const busy = room.duels.find((d) => ['picking', 'playing', 'stopping'].includes(d.status) && d.participantIds.includes(playerId));
-    if (busy) return sendJson(res, 400, { error: 'Tu as déjà un duel en cours !' });
+    if (isPlayerBusy(room, playerId)) return sendJson(res, 400, { error: 'Tu as déjà un duel en cours !' });
+
+    const busyTarget = targets.find((tid) => isPlayerBusy(room, tid));
+    if (busyTarget) {
+      return sendJson(res, 400, { error: `${room.players[busyTarget]?.name || 'Ce joueur'} est déjà en duel !` });
+    }
+
+    // Prevent duplicate pending challenge to same target(s)
+    const dupPending = room.duels.find(
+      (d) =>
+        d.status === 'pending' &&
+        d.challengerId === playerId &&
+        targets.some((tid) => d.participantIds.includes(tid))
+    );
+    if (dupPending) {
+      return sendJson(res, 400, { error: 'Tu as déjà un défi en attente contre ce joueur.' });
+    }
 
     const duel = {
       id: 'duel_' + crypto.randomBytes(4).toString('hex'),
       number: room.duels.filter((d) => d.status !== 'declined').length + 1,
       mode,
       status: 'pending',
+      createdAt: Date.now(),
       challengerId: playerId,
       participantIds: [playerId, ...targets],
       acceptedIds: [playerId],
@@ -1340,11 +1386,77 @@ async function handleApi(req, res, urlObj) {
 
     if (!duel.acceptedIds.includes(playerId)) duel.acceptedIds.push(playerId);
     if (duel.acceptedIds.length >= duel.participantIds.length) {
+      const busyMember = duel.participantIds.find((pid) => isPlayerBusy(room, pid));
+      if (busyMember) {
+        return sendJson(res, 400, { error: `${room.players[busyMember]?.name || 'Un joueur'} est déjà dans un autre duel.` });
+      }
       startDuelNow(room, duel);
     } else {
       saveStore();
       broadcast(room.code, { type: 'STATE' });
     }
+    return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+  }
+
+  // Cancel a pending challenge OR a Country Duel stuck in 'picking' phase
+  if (pathname === '/api/duel/cancel') {
+    const duel = room.duels.find((d) => d.id === body.duelId);
+    if (!duel) return sendJson(res, 404, { error: 'Défi introuvable.' });
+    if (!duel.participantIds.includes(playerId)) return sendJson(res, 403, { error: 'Non autorisé.' });
+
+    if (duel.status === 'pending' && duel.challengerId !== playerId) {
+      return sendJson(res, 403, { error: 'Seul le lanceur peut annuler ce défi.' });
+    }
+    if (duel.status !== 'pending' && duel.status !== 'picking') {
+      return sendJson(res, 400, { error: 'Ce duel a déjà commencé (utilise Abandonner).' });
+    }
+
+    clearDuelTimer(duel.id);
+    const affected = [...duel.participantIds];
+    duel.status = 'declined';
+    addActivity(room, 'stop', `${player.name} a annulé le défi #${duel.number}`);
+    saveStore();
+    broadcast(room.code, {
+      type: 'DUEL_CANCELLED',
+      duelId: duel.id,
+      byId: playerId,
+      byName: player.name,
+      participantIds: affected
+    });
+    return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+  }
+
+  // Forfeit / Abandon an active playing duel cleanly (frees both players!)
+  if (pathname === '/api/duel/forfeit') {
+    const duel = room.duels.find((d) => d.id === body.duelId);
+    if (!duel || duel.status !== 'playing' || !duel.participantIds.includes(playerId)) {
+      return sendJson(res, 400, { error: 'Aucun duel actif à abandonner.' });
+    }
+    clearDuelTimer(duel.id);
+
+    if (duel.mode === 'country') {
+      const oppId = duel.participantIds.find((id) => id !== playerId);
+      duel.status = 'review';
+      duel.countryWinnerId = oppId || null;
+      duel.countryEndReason = 'forfeit';
+      addActivity(room, 'win', `${room.players[oppId]?.name || 'Adversaire'} gagne le Duel Pays #${duel.number} (abandon de ${player.name})`);
+      saveStore();
+      broadcast(room.code, { type: 'DUEL_REVIEW', duelId: duel.id, participantIds: duel.participantIds });
+      return sendJson(res, 200, { state: buildRoomState(room, playerId) });
+    }
+
+    // Petit Bac forfeit: cancel duel cleanly so nobody stays stuck
+    const affected = [...duel.participantIds];
+    duel.status = 'declined';
+    addActivity(room, 'stop', `${player.name} a abandonné le Petit Bac #${duel.number}`);
+    saveStore();
+    broadcast(room.code, {
+      type: 'DUEL_CANCELLED',
+      duelId: duel.id,
+      byId: playerId,
+      byName: player.name,
+      participantIds: affected
+    });
     return sendJson(res, 200, { state: buildRoomState(room, playerId) });
   }
 

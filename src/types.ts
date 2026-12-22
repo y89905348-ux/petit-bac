@@ -51,7 +51,7 @@ export interface DuelParticipant {
 
 export interface WordEval {
   raw: string;
-  status: 'unique' | 'duplicate' | 'empty' | 'wrong_letter' | 'auto_rejected' | 'ai_rejected' | 'invalid';
+  status: 'unique' | 'duplicate' | 'self_duplicate' | 'empty' | 'wrong_letter' | 'auto_rejected' | 'ai_rejected' | 'invalid';
   points: number;
   valid: boolean;
   aiNote?: string;
@@ -99,7 +99,7 @@ export interface DuelSummary {
   stoppedById: string | null;
   stoppedByName: string | null;
   stoppedReason: 'player' | 'timeout' | null;
-  countryEndReason?: 'solved' | 'max_errors' | null;
+  countryEndReason?: 'solved' | 'max_errors' | 'forfeit' | null;
   revealedCountries?: Record<string, string> | null;
   countryDuel?: CountryDuelInfo;
   ranking: Array<DuelParticipant & { score: number }>;
