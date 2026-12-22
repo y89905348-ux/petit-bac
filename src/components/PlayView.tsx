@@ -28,6 +28,7 @@ import { Avatar } from './Avatar';
 import { CountryDuelView } from './CountryDuelView';
 import { apiPost, formatTimer, normalizeWord } from '../lib/api';
 import { SFX } from '../lib/sound';
+import { fireVictoryConfetti } from '../lib/confetti';
 import type { DuelSummary, RoomState, SessionData } from '../types';
 
 interface PlayViewProps {
@@ -68,7 +69,9 @@ export const PlayView: React.FC<PlayViewProps> = ({
   const [selectedReviewCat, setSelectedReviewCat] = useState<string | null>(null);
   const [localAnswers, setLocalAnswers] = useState<Record<string, string>>({});
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const [animatedScore, setAnimatedScore] = useState(0);
   const draftTimerRef = useRef<number | null>(null);
+  const confettiDuelRef = useRef<string | null>(null);
 
   const me = state.me!;
   const activeDuel = state.activeDuel;
@@ -76,6 +79,24 @@ export const PlayView: React.FC<PlayViewProps> = ({
     () => (reviewDuelId ? state.duelsHistory.find((d) => d.id === reviewDuelId) || null : null),
     [reviewDuelId, state.duelsHistory]
   );
+
+  useEffect(() => {
+    if (!reviewDuel || reviewDuel.mode === 'country') return;
+    const targetScore = reviewDuel.winner?.score || 0;
+    if (reviewDuel.winner?.id === me.id && confettiDuelRef.current !== reviewDuel.id) {
+      confettiDuelRef.current = reviewDuel.id;
+      fireVictoryConfetti();
+    }
+    if (targetScore <= 0) { setAnimatedScore(0); return; }
+    let cur = 0;
+    const step = Math.max(1, Math.ceil(targetScore / 22));
+    const iv = window.setInterval(() => {
+      cur = Math.min(targetScore, cur + step);
+      setAnimatedScore(cur);
+      if (cur >= targetScore) window.clearInterval(iv);
+    }, 24);
+    return () => window.clearInterval(iv);
+  }, [reviewDuel?.id, me.id]);
 
   useEffect(() => {
     if (activeDuel?.id) {
@@ -193,16 +214,18 @@ export const PlayView: React.FC<PlayViewProps> = ({
                   Duel #{activeDuel.number} · Lettre {letter}
                 </span>
                 {secondsLeft !== null && (
-                  <span
+                  <motion.span
+                    animate={secondsLeft <= 15 ? { scale: [1, 1.12, 1] } : { scale: 1 }}
+                    transition={secondsLeft <= 15 ? { repeat: Infinity, duration: 0.7 } : undefined}
                     className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums ${
                       secondsLeft <= 15
-                        ? 'bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/40'
+                        ? 'bg-rose-500/20 text-rose-300 ring-1 ring-rose-500/50'
                         : 'bg-zinc-800 text-zinc-300'
                     }`}
                   >
                     <Clock className="h-3 w-3" />
                     {formatTimer(secondsLeft)}
-                  </span>
+                  </motion.span>
                 )}
               </div>
               <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
@@ -279,9 +302,14 @@ export const PlayView: React.FC<PlayViewProps> = ({
                     {cat.label}
                   </label>
                   {isValid && (
-                    <span className="inline-flex items-center gap-0.5 font-medium text-emerald-400">
+                    <motion.span
+                      initial={{ scale: 0.6, opacity: 0 }}
+                      animate={{ scale: 1, opacity: 1 }}
+                      transition={{ type: 'spring', stiffness: 500, damping: 18 }}
+                      className="inline-flex items-center gap-0.5 font-medium text-emerald-400"
+                    >
                       <Check className="h-3.5 w-3.5" /> Valide
-                    </span>
+                    </motion.span>
                   )}
                   {isWrong && (
                     <span className="font-medium text-rose-400">Doit commencer par {letter}</span>
@@ -310,12 +338,13 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
         {/* Floating STOP Dock */}
         <div className="fixed bottom-0 left-1/2 z-30 w-full max-w-lg -translate-x-1/2 border-t border-zinc-800/90 bg-surface-950/95 px-4 py-3 backdrop-blur-xl">
-          <button
+          <motion.button
             type="button"
+            whileTap={{ scale: 0.96 }}
             onClick={() => onStopTriggered(activeDuel.id, localAnswers, false)}
-            className={`inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3.5 text-sm font-bold text-white transition active:scale-[0.98] ${
+            className={`inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3.5 text-sm font-bold text-white transition ${
               allDone
-                ? 'bg-rose-500 shadow-lg shadow-rose-500/30 hover:bg-rose-400'
+                ? 'btn-shine stop-ready-pulse bg-rose-500 shadow-lg shadow-rose-500/40 hover:bg-rose-400'
                 : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
             }`}
           >
@@ -323,7 +352,7 @@ export const PlayView: React.FC<PlayViewProps> = ({
             {allDone
               ? "STOP — J'ai terminé"
               : `STOP (${validCount}/${activeDuel.categories.length} valides)`}
-          </button>
+          </motion.button>
           <div className="mt-1.5 flex items-center justify-between px-1">
             <button
               type="button"
@@ -395,16 +424,23 @@ export const PlayView: React.FC<PlayViewProps> = ({
             {reviewDuel.aiChecked && ' · Vérifié IA'}
           </div>
           {winner && (
-            <div className="mt-4 flex flex-col items-center">
-              <Avatar name={winner.name} size="lg" />
+            <motion.div
+              initial={{ scale: 0.85, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ type: 'spring', stiffness: 360, damping: 18 }}
+              className="mt-4 flex flex-col items-center"
+            >
+              <div className="rounded-full p-1 ring-2 ring-amber-400/60 shadow-lg shadow-amber-500/20">
+                <Avatar name={winner.name} size="lg" />
+              </div>
               <h2 className="mt-3 text-xl font-bold text-white">{winner.name} remporte le duel</h2>
               <p className="mt-1 text-xs text-zinc-400">
                 {reviewDuel.stoppedReason === 'timeout'
                   ? 'Fin au chronomètre'
                   : `STOP déclenché par ${reviewDuel.stoppedByName}`}{' '}
-                · {winner.score} pts
+                · <strong className="font-mono text-indigo-300">{animatedScore} pts</strong>
               </p>
-            </div>
+            </motion.div>
           )}
           <div className="mt-5 grid grid-cols-2 gap-2.5">
             <button
@@ -618,24 +654,33 @@ export const PlayView: React.FC<PlayViewProps> = ({
     } catch (err) { toast.error(err instanceof Error ? err.message : 'Erreur'); }
   };
 
+  const xpPct = Math.min(100, Math.round(((me.xp || 0) / Math.max(1, me.nextLevelXp || 100)) * 100));
+
   return (
     <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
-      {/* Compact Animated Profile Strip */}
-      <div className="relative overflow-hidden rounded-2xl border border-indigo-500/25 bg-gradient-to-r from-indigo-950/60 via-surface-900 to-surface-900 px-4 py-3">
+      {/* Dynamic Animated Profile Hero Strip */}
+      <motion.div
+        initial={{ opacity: 0, scale: 0.97 }}
+        animate={{ opacity: 1, scale: 1 }}
+        transition={{ type: 'spring', stiffness: 360, damping: 24 }}
+        className="relative overflow-hidden rounded-2xl border border-indigo-500/30 bg-gradient-to-br from-indigo-950/75 via-surface-900 to-surface-900 px-4 py-3.5 shadow-lg shadow-indigo-950/30"
+      >
         <motion.span
-          animate={{ y: [0, -5, 0] }}
-          transition={{ duration: 4.5, repeat: Infinity, ease: 'easeInOut' }}
-          className="pointer-events-none absolute -right-1 -top-2 select-none text-5xl font-black text-indigo-500/10"
+          animate={{ y: [0, -6, 0], rotate: [0, 3, 0] }}
+          transition={{ duration: 5, repeat: Infinity, ease: 'easeInOut' }}
+          className="pointer-events-none absolute -right-1 -top-2 select-none text-6xl font-black text-indigo-500/10"
         >
-          A
+          B
         </motion.span>
         <div className="relative z-10 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <Avatar name={me.name} size="md" online />
+            <div className="rounded-full p-0.5 ring-2 ring-indigo-500/40">
+              <Avatar name={me.name} size="md" online />
+            </div>
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-sm font-bold text-white">{me.name}</span>
-                <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-bold text-indigo-300">
+                <span className="rounded bg-indigo-500/25 px-1.5 py-0.5 text-[10px] font-bold text-indigo-300 ring-1 ring-indigo-500/30">
                   Niv. {me.level}
                 </span>
               </div>
@@ -644,11 +689,29 @@ export const PlayView: React.FC<PlayViewProps> = ({
               </div>
             </div>
           </div>
-          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs font-bold tabular-nums text-emerald-300">
+          <motion.span
+            whileTap={{ scale: 0.92 }}
+            className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-1 text-xs font-bold tabular-nums text-emerald-300 shadow-sm shadow-emerald-500/10"
+          >
             <Coins className="h-3.5 w-3.5" /> {me.credits}
-          </span>
+          </motion.span>
         </div>
-      </div>
+        {/* Animated Shimmer XP Bar */}
+        <div className="relative z-10 mt-3">
+          <div className="mb-1 flex items-center justify-between text-[10px] font-medium text-zinc-400">
+            <span>Progression niveau {me.level + 1}</span>
+            <span className="tabular-nums">{xpPct}%</span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-800/90">
+            <motion.div
+              initial={{ width: 0 }}
+              animate={{ width: `${Math.max(6, xpPct)}%` }}
+              transition={{ type: 'spring', stiffness: 120, damping: 20 }}
+              className="xp-bar-shimmer h-full rounded-full"
+            />
+          </div>
+        </div>
+      </motion.div>
 
       {/* LIVE MATCHES BANNER (SPECTATOR MODE) */}
       {(state.liveDuels || []).length > 0 && (
@@ -804,18 +867,22 @@ export const PlayView: React.FC<PlayViewProps> = ({
         ) : (
           <>
             <div className="space-y-2">
-              {others.map((p) => {
+              {others.map((p, idx) => {
                 const sel = selectedTargets.includes(p.id);
                 const busy = Boolean(p.inDuel);
                 return (
-                  <button
+                  <motion.button
                     key={p.id}
                     type="button"
                     disabled={busy}
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ delay: Math.min(idx * 0.04, 0.28), type: 'spring', stiffness: 420, damping: 24 }}
+                    whileTap={busy ? undefined : { scale: 0.97 }}
                     onClick={() => toggleTarget(p.id)}
                     className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
                       sel
-                        ? 'border-indigo-500 bg-indigo-500/10'
+                        ? 'border-indigo-500 bg-indigo-500/15 shadow-md shadow-indigo-500/10'
                         : 'border-zinc-800/80 bg-surface-950 hover:border-zinc-700'
                     }`}
                   >
@@ -840,26 +907,31 @@ export const PlayView: React.FC<PlayViewProps> = ({
                         </div>
                       </div>
                     </div>
-                    <span
+                    <motion.span
+                      animate={sel ? { scale: [0.7, 1.15, 1] } : { scale: 1 }}
+                      transition={{ type: 'spring', stiffness: 500, damping: 18 }}
                       className={`flex h-6 w-6 items-center justify-center rounded-full border transition ${
                         sel ? 'border-indigo-500 bg-indigo-500 text-white' : 'border-zinc-700 text-transparent'
                       }`}
                     >
                       <Check className="h-3.5 w-3.5" />
-                    </span>
-                  </button>
+                    </motion.span>
+                  </motion.button>
                 );
               })}
             </div>
-            <button
+            <motion.button
               type="button"
               disabled={selectedTargets.length === 0}
+              whileTap={selectedTargets.length > 0 ? { scale: 0.96 } : undefined}
               onClick={launchDuel}
-              className="mt-3.5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-3 text-sm font-semibold text-white transition hover:bg-indigo-400 active:scale-[0.98] disabled:opacity-40"
+              className={`mt-3.5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-3 text-sm font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-40 ${
+                selectedTargets.length > 0 ? 'btn-shine shadow-lg shadow-indigo-500/30' : ''
+              }`}
             >
               <Swords className="h-4 w-4" />
               Lancer le duel ({selectedTargets.length})
-            </button>
+            </motion.button>
           </>
         )}
       </div>

@@ -25,6 +25,8 @@ import { TrophiesView } from './components/TrophiesView';
 import { RankingView } from './components/RankingView';
 import { ChatDrawer } from './components/ChatDrawer';
 import { OnboardingModal } from './components/OnboardingModal';
+import { VersusOverlay, type VersusData } from './components/VersusOverlay';
+import { ArenaAmbient } from './components/ArenaAmbient';
 import { Avatar } from './components/Avatar';
 import { apiGetState, apiPost, loadSession, saveSession } from './lib/api';
 import { isSoundEnabled, SFX, toggleSound, vibrate } from './lib/sound';
@@ -67,9 +69,11 @@ export const App: React.FC = () => {
     setUnreadCount((c) => c + 1);
   }, []);
 
-  // Overlays (Roulette / STOP)
+  // Overlays (VS / Roulette / STOP / Flying Reactions)
+  const [versus, setVersus] = useState<VersusData | null>(null);
   const [roulette, setRoulette] = useState<{ letter: string; number: number; landed: boolean } | null>(null);
   const [stopOverlay, setStopOverlay] = useState<string | null>(null);
+  const [flyingReactions, setFlyingReactions] = useState<Array<{ id: string; text: string; offsetX: number }>>([]);
 
   const liveAnswersRef = useRef<Record<string, string>>({});
   const autoSubmittedRef = useRef<string | null>(null);
@@ -192,12 +196,24 @@ export const App: React.FC = () => {
           autoSubmittedRef.current = null;
           setReviewDuelId(null);
           setTab('play');
-          vibrate(100);
-          if (msg.mode !== 'country' && msg.letter) {
-            runRoulette(msg.letter, msg.number);
-          }
+          SFX.challenge();
+          vibrate([80, 40, 120]);
+          const fresh = await refreshState();
+          const active = fresh?.activeDuel;
+          const opp = active?.participants.find((p) => p.id !== myId);
+          setVersus({
+            mode: msg.mode === 'country' ? 'country' : 'bac',
+            number: msg.number,
+            leftName: sessionRef.current.name || 'Toi',
+            rightName: opp?.name || 'Adversaire'
+          });
+          window.setTimeout(() => {
+            setVersus(null);
+            if (msg.mode !== 'country' && msg.letter) {
+              runRoulette(msg.letter, msg.number);
+            }
+          }, 1450);
           pushInAppNotif(`Duel #${msg.number} lancé`, msg.mode === 'country' ? 'Choisis ton pays secret' : `Lettre tirée : ${msg.letter}`);
-          await refreshState();
         } else if (msg.type === 'COUNTRY_TURN') {
           if (msg.nextPlayerId === myId) {
             SFX.tick();
@@ -238,7 +254,12 @@ export const App: React.FC = () => {
           await refreshState();
         } else if (msg.type === 'REACTION') {
           if (msg.fromId !== myId) SFX.tick();
-          toast(`${msg.fromName} : ${msg.label}`);
+          const rid = String(Date.now() + Math.random());
+          const offsetX = Math.floor(Math.random() * 140) - 70;
+          setFlyingReactions((prev) => [...prev, { id: rid, text: `${msg.fromName} · ${msg.label}`, offsetX }]);
+          window.setTimeout(() => {
+            setFlyingReactions((prev) => prev.filter((r) => r.id !== rid));
+          }, 2200);
           pushInAppNotif('Réaction', `${msg.fromName} : ${msg.label}`);
         } else if (msg.type === 'CHAT_MESSAGE') {
           if (msg.message?.playerId !== myId && !chatOpenRef.current) {
@@ -375,7 +396,8 @@ export const App: React.FC = () => {
   const isPlaying = tab === 'play' && (state.activeDuel?.status === 'playing' || state.activeDuel?.status === 'picking');
 
   return (
-    <div className="mx-auto min-h-dvh max-w-lg bg-surface-950 pb-24 text-zinc-100">
+    <div className="relative mx-auto min-h-dvh max-w-lg bg-surface-950 pb-24 text-zinc-100">
+      <ArenaAmbient />
       <Toaster theme="dark" position="top-center" richColors />
 
       {/* Top Header */}
@@ -454,23 +476,33 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {/* Main Content */}
-      <main className="px-4 py-4">
-        {tab === 'play' && (
-          <PlayView
-            state={state}
-            session={session}
-            reviewDuelId={reviewDuelId}
-            onClearReview={() => setReviewDuelId(null)}
-            onStateChange={setState}
-            onShareLink={handleShareLink}
-            onStopTriggered={handleStopTriggered}
-            liveAnswersRef={liveAnswersRef}
-          />
-        )}
-        {tab === 'shop' && <ShopView state={state} session={session} onStateChange={setState} />}
-        {tab === 'trophies' && <TrophiesView state={state} />}
-        {tab === 'ranking' && <RankingView state={state} />}
+      {/* Main Content with Smooth Tab Transitions */}
+      <main className="relative z-10 px-4 py-4">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={tab}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.16, ease: 'easeOut' }}
+          >
+            {tab === 'play' && (
+              <PlayView
+                state={state}
+                session={session}
+                reviewDuelId={reviewDuelId}
+                onClearReview={() => setReviewDuelId(null)}
+                onStateChange={setState}
+                onShareLink={handleShareLink}
+                onStopTriggered={handleStopTriggered}
+                liveAnswersRef={liveAnswersRef}
+              />
+            )}
+            {tab === 'shop' && <ShopView state={state} session={session} onStateChange={setState} />}
+            {tab === 'trophies' && <TrophiesView state={state} />}
+            {tab === 'ranking' && <RankingView state={state} />}
+          </motion.div>
+        </AnimatePresence>
       </main>
 
       {/* Clean 4-Tab Bottom Navigation */}
@@ -538,6 +570,27 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Cinematic VS Intro Overlay */}
+      <VersusOverlay data={versus} />
+
+      {/* Flying Live Reactions */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-24 z-50 flex justify-center">
+        <AnimatePresence>
+          {flyingReactions.map((r) => (
+            <motion.div
+              key={r.id}
+              initial={{ opacity: 0, y: 20, x: r.offsetX, scale: 0.7 }}
+              animate={{ opacity: [0, 1, 1, 0], y: -180, x: r.offsetX, scale: [0.7, 1.05, 1, 0.9] }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 2.1, ease: 'easeOut' }}
+              className="absolute rounded-full border border-indigo-500/40 bg-zinc-900/95 px-3.5 py-1.5 text-xs font-bold text-white shadow-xl shadow-indigo-500/20"
+            >
+              {r.text}
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
 
       {/* Letter Roulette Overlay */}
       <AnimatePresence>

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Globe,
@@ -14,6 +14,7 @@ import { toast } from 'sonner';
 import { Avatar } from './Avatar';
 import { apiPost } from '../lib/api';
 import { SFX } from '../lib/sound';
+import { fireVictoryConfetti } from '../lib/confetti';
 import type { DuelSummary, RoomState, SessionData } from '../types';
 
 const AZERTY = [
@@ -39,8 +40,17 @@ export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
+  const [shakeKey, setShakeKey] = useState(0);
+  const confettiRef = useRef<string | null>(null);
   const me = state.me!;
   const countries = state.countries || [];
+
+  useEffect(() => {
+    if (duel.status === 'review' && duel.winner?.id === me.id && confettiRef.current !== duel.id) {
+      confettiRef.current = duel.id;
+      fireVictoryConfetti();
+    }
+  }, [duel.status, duel.id, duel.winner?.id, me.id]);
 
   const filteredCountries = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -183,6 +193,7 @@ export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
           toast.success(`Lettre ${letter} présente !`);
         } else {
           SFX.stop();
+          setShakeKey((k) => k + 1);
           toast.error(`Pas de ${letter}`);
         }
         onStateChange(data.state);
@@ -213,8 +224,13 @@ export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
 
     return (
       <motion.div initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="space-y-4">
-        {/* Turn & Match Header */}
-        <div className="rounded-2xl border border-zinc-800 bg-surface-900 p-4">
+        {/* Turn & Match Header with error-shake */}
+        <motion.div
+          key={shakeKey}
+          animate={shakeKey > 0 ? { x: [0, -8, 8, -5, 5, 0] } : undefined}
+          transition={{ duration: 0.35 }}
+          className="rounded-2xl border border-zinc-800 bg-surface-900 p-4"
+        >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Globe className="h-4 w-4 text-indigo-400" />
@@ -254,16 +270,17 @@ export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
             </div>
           </div>
 
-          {/* Masked Opponent Country Tiles */}
+          {/* Masked Opponent Country Tiles with 3D Flip on Reveal */}
           <div className="mt-5 flex flex-wrap items-center justify-center gap-1.5 py-2">
             {info.maskedOpponentCountry.map((ch, idx) => (
               <motion.div
-                key={idx}
-                initial={ch ? { scale: 0.7 } : false}
-                animate={{ scale: 1 }}
+                key={`${idx}-${ch ? 'open' : 'closed'}`}
+                initial={ch ? { rotateX: -90, scale: 0.8, opacity: 0 } : false}
+                animate={{ rotateX: 0, scale: 1, opacity: 1 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 20 }}
                 className={`flex h-11 w-9 items-center justify-center rounded-xl border text-lg font-black uppercase ${
                   ch
-                    ? 'border-indigo-500/60 bg-indigo-500/15 text-white'
+                    ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-200 shadow-sm shadow-emerald-500/20'
                     : 'border-zinc-800 bg-surface-950 text-zinc-700'
                 }`}
               >
@@ -274,7 +291,7 @@ export const CountryDuelView: React.FC<CountryDuelViewProps> = ({
           <p className="text-center text-[11px] text-zinc-500">
             Pays secret de <strong className="text-zinc-300">{info.opponentName}</strong> ({info.maskedOpponentCountry.length} lettres)
           </p>
-        </div>
+        </motion.div>
 
         {/* Opponent Live Status + Indice Power-up */}
         <div className="flex items-center justify-between gap-2 rounded-2xl border border-zinc-800/80 bg-surface-900 px-3.5 py-2.5 text-xs">
