@@ -425,38 +425,28 @@ export const App: React.FC = () => {
       <ArenaAmbient />
       <Toaster theme="dark" position="top-center" richColors />
 
-      {/* Top Header */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-zinc-800/80 bg-surface-950/90 px-4 backdrop-blur-xl">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500 text-xs font-black text-white">
+      {/* Top Header — Clean 3-Action Mobile Layout */}
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-zinc-800/80 bg-surface-950/90 px-4 backdrop-blur-xl">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-500 text-xs font-black text-white">
             B
           </div>
-          <span className="text-sm font-bold tracking-tight text-white">Petit Bac</span>
+          <span className="hidden text-sm font-bold tracking-tight text-white sm:inline">Petit Bac</span>
           <button
             type="button"
             onClick={handleShareLink}
             title="Copier le lien du salon"
-            className="rounded-md border border-zinc-800 bg-surface-900 px-2 py-0.5 text-[11px] font-semibold tracking-wider text-zinc-300 transition hover:border-indigo-500/50 hover:text-white active:scale-95"
+            className="truncate rounded-md border border-zinc-800 bg-surface-900 px-2.5 py-1 text-[11px] font-semibold tracking-wider text-zinc-200 transition hover:border-indigo-500/50 hover:text-white active:scale-95"
           >
             {state.roomCode}
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          {installPrompt && (
-            <button
-              type="button"
-              onClick={handleInstall}
-              className="flex h-8 w-8 items-center justify-center rounded-lg border border-indigo-500/40 bg-indigo-500/15 text-indigo-300 transition hover:bg-indigo-500/25"
-              title="Installer l'application"
-            >
-              <Download className="h-4 w-4" />
-            </button>
-          )}
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             onClick={handleOpenChat}
-            className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
+            className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-800 bg-surface-900/70 text-zinc-300 transition hover:bg-zinc-800 hover:text-white"
             title="Chat du salon"
           >
             <MessageSquare className="h-4 w-4" />
@@ -469,7 +459,7 @@ export const App: React.FC = () => {
           <button
             type="button"
             onClick={handleOpenNotifs}
-            className="relative flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
+            className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-zinc-800 bg-surface-900/70 text-zinc-300 transition hover:bg-zinc-800 hover:text-white"
             title="Notifications"
           >
             <Bell className="h-4 w-4" />
@@ -481,27 +471,12 @@ export const App: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => setSoundOn(toggleSound())}
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
-            title={soundOn ? 'Couper le son' : 'Activer le son'}
-          >
-            {soundOn ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => setInviteOpen(true)}
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
-            title="Inviter par QR Code ou lien"
-          >
-            <QrCode className="h-4 w-4" />
-          </button>
-          <button
-            type="button"
             onClick={() => setSettingsOpen(true)}
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-800 text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
-            title="Paramètres"
+            className="relative flex h-9 items-center gap-1.5 rounded-xl border border-zinc-800 bg-surface-900/70 pl-1 pr-2 text-zinc-300 transition hover:border-indigo-500/50 hover:text-white"
+            title="Profil et Paramètres"
           >
-            <Settings className="h-4 w-4" />
+            <Avatar name={state.me.name} size="sm" />
+            <Settings className="h-3.5 w-3.5 text-zinc-400" />
           </button>
         </div>
       </header>
@@ -706,6 +681,37 @@ export const App: React.FC = () => {
                   Salon {state.roomCode} · {state.me.totalScore} pts
                 </div>
               </div>
+            </div>
+
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setSoundOn(toggleSound())}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-800 bg-surface-950 py-2.5 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-800"
+              >
+                {soundOn ? (
+                  <>
+                    <Volume2 className="h-4 w-4 text-emerald-400" />
+                    Son activé
+                  </>
+                ) : (
+                  <>
+                    <VolumeX className="h-4 w-4 text-zinc-500" />
+                    Son coupé
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsOpen(false);
+                  setInviteOpen(true);
+                }}
+                className="inline-flex items-center justify-center gap-2 rounded-xl border border-zinc-800 bg-surface-950 py-2.5 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-800"
+              >
+                <QrCode className="h-4 w-4 text-indigo-400" />
+                Inviter · QR
+              </button>
             </div>
 
             <form onSubmit={handleSwitchRoom} className="mt-3 flex gap-2">
