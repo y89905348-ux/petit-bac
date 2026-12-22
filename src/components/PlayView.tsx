@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
   Swords,
   Clock,
@@ -21,7 +21,8 @@ import {
   Coins,
   Radio,
   Eye,
-  MessageSquare
+  MessageSquare,
+  Search
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Avatar } from './Avatar';
@@ -62,6 +63,8 @@ export const PlayView: React.FC<PlayViewProps> = ({
 }) => {
   const [duelMode, setDuelMode] = useState<'bac' | 'country'>('bac');
   const [selectedTargets, setSelectedTargets] = useState<string[]>([]);
+  const [playerFilter, setPlayerFilter] = useState<'all' | 'humans' | 'bots'>('all');
+  const [playerSearch, setPlayerSearch] = useState('');
   const [spectatingId, setSpectatingId] = useState<string | null>(null);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [customCat, setCustomCat] = useState('');
@@ -593,7 +596,20 @@ export const PlayView: React.FC<PlayViewProps> = ({
 
   // --- MODE 3: STREAMLINED ACTION LOBBY ---
   const others = state.players.filter((p) => p.id !== me.id);
+  const humanCount = others.filter((p) => !p.isBot).length;
+  const botCount = others.filter((p) => p.isBot).length;
   const onlineCount = others.filter((p) => p.online).length;
+
+  const filteredOthers = others.filter((p) => {
+    if (playerFilter === 'humans' && p.isBot) return false;
+    if (playerFilter === 'bots' && !p.isBot) return false;
+    if (playerSearch.trim() && !p.name.toLowerCase().includes(playerSearch.trim().toLowerCase())) return false;
+    return true;
+  });
+
+  const selectedNames = others
+    .filter((p) => selectedTargets.includes(p.id))
+    .map((p) => p.name);
 
   const toggleTarget = (id: string) => {
     if (duelMode === 'country') {
@@ -603,9 +619,11 @@ export const PlayView: React.FC<PlayViewProps> = ({
     }
   };
 
-  const launchDuel = async () => {
+  const launchDuel = async (overrideTargets?: string[]) => {
+    const targets = overrideTargets || selectedTargets;
+    if (targets.length === 0) return;
     try {
-      const data = await apiPost('/api/duel/challenge', session, { mode: duelMode, targetIds: selectedTargets });
+      const data = await apiPost('/api/duel/challenge', session, { mode: duelMode, targetIds: targets });
       setSelectedTargets([]);
       onStateChange(data.state);
       toast.success(duelMode === 'country' ? 'Défi Duel Pays envoyé' : 'Défi Petit Bac envoyé');
@@ -866,72 +884,151 @@ export const PlayView: React.FC<PlayViewProps> = ({
           </div>
         ) : (
           <>
-            <div className="space-y-2">
-              {others.map((p, idx) => {
-                const sel = selectedTargets.includes(p.id);
-                const busy = Boolean(p.inDuel);
-                return (
-                  <motion.button
-                    key={p.id}
+            {/* Quick Filters (Tous / Amis / IA) + Search if > 6 players */}
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="inline-flex rounded-lg bg-surface-950 p-0.5 border border-zinc-800/80">
+                {[
+                  { id: 'all', label: `Tous (${others.length})` },
+                  { id: 'humans', label: `Amis (${humanCount})` },
+                  { id: 'bots', label: `IA (${botCount})` }
+                ].map((f) => (
+                  <button
+                    key={f.id}
                     type="button"
-                    disabled={busy}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: Math.min(idx * 0.04, 0.28), type: 'spring', stiffness: 420, damping: 24 }}
-                    whileTap={busy ? undefined : { scale: 0.97 }}
-                    onClick={() => toggleTarget(p.id)}
-                    className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
-                      sel
-                        ? 'border-indigo-500 bg-indigo-500/15 shadow-md shadow-indigo-500/10'
-                        : 'border-zinc-800/80 bg-surface-950 hover:border-zinc-700'
+                    onClick={() => setPlayerFilter(f.id as 'all' | 'humans' | 'bots')}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
+                      playerFilter === f.id
+                        ? 'bg-indigo-500/20 text-indigo-300'
+                        : 'text-zinc-500 hover:text-zinc-300'
                     }`}
                   >
-                    <div className="flex items-center gap-3">
-                      <Avatar name={p.name} size="sm" online={p.online} />
-                      <div>
-                        <div className="flex items-center gap-1.5 text-sm font-semibold text-zinc-100">
-                          <span>{p.name}</span>
-                          {p.isBot && (
-                            <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-indigo-300">
-                              IA · {p.botDifficulty || 'Normal'}
-                            </span>
-                          )}
-                          {p.inDuel && (
-                            <span className="rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
-                              En duel
-                            </span>
-                          )}
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+              {duelMode === 'bac' && (
+                <span className="text-[11px] text-zinc-500">Sélectionne 1 ou + joueurs</span>
+              )}
+            </div>
+
+            {others.length > 6 && (
+              <div className="relative mb-2.5">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                <input
+                  type="text"
+                  value={playerSearch}
+                  onChange={(e) => setPlayerSearch(e.target.value)}
+                  placeholder="Rechercher un joueur..."
+                  className="w-full rounded-xl border border-zinc-800 bg-surface-950 py-2 pl-8 pr-3 text-xs text-white placeholder-zinc-600 outline-none focus:border-indigo-500"
+                />
+              </div>
+            )}
+
+            <div className="max-h-[340px] space-y-2 overflow-y-auto pr-0.5">
+              {filteredOthers.length === 0 ? (
+                <p className="py-5 text-center text-xs text-zinc-500">Aucun joueur dans ce filtre.</p>
+              ) : (
+                filteredOthers.map((p, idx) => {
+                  const sel = selectedTargets.includes(p.id);
+                  const busy = Boolean(p.inDuel);
+
+                  if (duelMode === 'country') {
+                    return (
+                      <motion.div
+                        key={p.id}
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ delay: Math.min(idx * 0.03, 0.2), type: 'spring', stiffness: 420, damping: 24 }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl border border-zinc-800/80 bg-surface-950 px-3 py-2.5 ${
+                          busy ? 'opacity-50' : ''
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-3">
+                          <Avatar name={p.name} size="sm" online={p.online} />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 text-sm font-semibold text-zinc-100">
+                              <span className="truncate">{p.name}</span>
+                              {p.isBot && (
+                                <span className="shrink-0 rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-indigo-300">
+                                  IA · {p.botDifficulty || 'Normal'}
+                                </span>
+                              )}
+                              {p.inDuel && (
+                                <span className="shrink-0 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
+                                  En duel
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-zinc-500">
+                              Niv. {p.level} · {p.online ? 'En ligne' : 'Hors ligne'}
+                            </div>
+                          </div>
                         </div>
-                        <div className="text-[11px] text-zinc-500">
-                          Niv. {p.level} · {p.online ? 'En ligne' : 'Hors ligne'} · {p.totalScore} pts
-                        </div>
-                      </div>
-                    </div>
-                    <motion.span
-                      animate={sel ? { scale: [0.7, 1.15, 1] } : { scale: 1 }}
-                      transition={{ type: 'spring', stiffness: 500, damping: 18 }}
-                      className={`flex h-6 w-6 items-center justify-center rounded-full border transition ${
-                        sel ? 'border-indigo-500 bg-indigo-500 text-white' : 'border-zinc-700 text-transparent'
+                        <motion.button
+                          type="button"
+                          disabled={busy}
+                          whileTap={busy ? undefined : { scale: 0.93 }}
+                          onClick={() => launchDuel([p.id])}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Swords className="h-3.5 w-3.5" />
+                          Défier
+                        </motion.button>
+                      </motion.div>
+                    );
+                  }
+
+                  return (
+                    <motion.button
+                      key={p.id}
+                      type="button"
+                      disabled={busy}
+                      initial={{ opacity: 0, y: 8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ delay: Math.min(idx * 0.03, 0.2), type: 'spring', stiffness: 420, damping: 24 }}
+                      whileTap={busy ? undefined : { scale: 0.97 }}
+                      onClick={() => toggleTarget(p.id)}
+                      className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-left transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                        sel
+                          ? 'border-indigo-500 bg-indigo-500/15 shadow-md shadow-indigo-500/10'
+                          : 'border-zinc-800/80 bg-surface-950 hover:border-zinc-700'
                       }`}
                     >
-                      <Check className="h-3.5 w-3.5" />
-                    </motion.span>
-                  </motion.button>
-                );
-              })}
+                      <div className="flex min-w-0 items-center gap-3">
+                        <Avatar name={p.name} size="sm" online={p.online} />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 text-sm font-semibold text-zinc-100">
+                            <span className="truncate">{p.name}</span>
+                            {p.isBot && (
+                              <span className="shrink-0 rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-indigo-300">
+                                IA · {p.botDifficulty || 'Normal'}
+                              </span>
+                            )}
+                            {p.inDuel && (
+                              <span className="shrink-0 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-rose-300">
+                                En duel
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-zinc-500">
+                            Niv. {p.level} · {p.online ? 'En ligne' : 'Hors ligne'} · {p.totalScore} pts
+                          </div>
+                        </div>
+                      </div>
+                      <motion.span
+                        animate={sel ? { scale: [0.7, 1.15, 1] } : { scale: 1 }}
+                        transition={{ type: 'spring', stiffness: 500, damping: 18 }}
+                        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border transition ${
+                          sel ? 'border-indigo-500 bg-indigo-500 text-white' : 'border-zinc-700 text-transparent'
+                        }`}
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </motion.span>
+                    </motion.button>
+                  );
+                })
+              )}
             </div>
-            <motion.button
-              type="button"
-              disabled={selectedTargets.length === 0}
-              whileTap={selectedTargets.length > 0 ? { scale: 0.96 } : undefined}
-              onClick={launchDuel}
-              className={`mt-3.5 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-4 py-3 text-sm font-semibold text-white transition hover:bg-indigo-400 disabled:opacity-40 ${
-                selectedTargets.length > 0 ? 'btn-shine shadow-lg shadow-indigo-500/30' : ''
-              }`}
-            >
-              <Swords className="h-4 w-4" />
-              Lancer le duel ({selectedTargets.length})
-            </motion.button>
           </>
         )}
       </div>
@@ -1125,6 +1222,47 @@ export const PlayView: React.FC<PlayViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* Floating Sticky Launch Bar (always reachable without scrolling) */}
+      <AnimatePresence>
+        {duelMode === 'bac' && selectedTargets.length > 0 && (
+          <motion.div
+            initial={{ y: 90, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: 90, opacity: 0 }}
+            transition={{ type: 'spring', stiffness: 420, damping: 28 }}
+            className="fixed bottom-[68px] left-1/2 z-30 w-full max-w-lg -translate-x-1/2 px-4"
+          >
+            <div className="flex items-center gap-2 rounded-2xl border border-indigo-500/40 bg-zinc-950/95 p-2.5 shadow-2xl shadow-indigo-950/60 backdrop-blur-xl">
+              <button
+                type="button"
+                onClick={() => setSelectedTargets([])}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white"
+                title="Annuler la sélection"
+              >
+                <X className="h-4 w-4" />
+              </button>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-xs font-bold text-white">
+                  {selectedNames.join(', ')}
+                </div>
+                <div className="text-[10px] text-indigo-300">
+                  Petit Bac · {selectedTargets.length} adversaire{selectedTargets.length > 1 ? 's' : ''}
+                </div>
+              </div>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.94 }}
+                onClick={() => launchDuel()}
+                className="btn-shine inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-indigo-500 px-4 py-2.5 text-xs font-bold text-white shadow-lg shadow-indigo-500/30 hover:bg-indigo-400"
+              >
+                <Swords className="h-3.5 w-3.5" />
+                Lancer ({selectedTargets.length})
+              </motion.button>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </motion.div>
   );
 };
